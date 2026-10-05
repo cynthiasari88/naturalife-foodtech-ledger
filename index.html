@@ -102,12 +102,9 @@ nav.tabs .ic{font-size:18px}
   <div class="card" style="width:min(440px,100%);margin:0">
     <h1 style="font-size:24px">Naturalife Bali</h1>
     <p style="color:var(--sub);margin:4px 0 18px">Foodtech Ledger — secure sign in</p>
-    <label>Username</label>
-    <input id="auth-username" type="text" value="admin" autocomplete="username" autocapitalize="none" spellcheck="false">
-    <label style="display:block;margin-top:10px">Password</label>
-    <input id="auth-password" type="password" autocomplete="current-password" inputmode="numeric" maxlength="64">
-    <button class="btn" id="auth-send" onclick="signInWithPassword()">Login / Masuk</button>
-    <button class="btn-ghost" id="auth-magic" onclick="sendMagicLinkOnce()" style="width:100%;margin-top:8px">First time? Send Magic Link once</button>
+    <label>Email / Email</label>
+    <input id="auth-email" type="email" value="cynthiasari88@gmail.com" autocomplete="email">
+    <button class="btn" id="auth-send" onclick="sendMagicLink()">Kirim Magic Link / Send Magic Link</button>
     <p id="auth-message" style="font-size:12px;color:var(--sub);margin:12px 0 0"></p>
   </div>
 </div>
@@ -120,10 +117,7 @@ nav.tabs .ic{font-size:18px}
     </div>
     <div style="margin-left:auto;text-align:right">
       <div id="session-email" style="font-size:10px;color:var(--sub);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
-      <div style="display:flex;gap:4px;justify-content:flex-end;margin-top:3px">
-        <button class="btn-ghost" onclick="setPasswordFromSession()">Set password</button>
-        <button class="btn-ghost" onclick="signOut()">Keluar / Sign out</button>
-      </div>
+      <button class="btn-ghost" onclick="signOut()" style="margin-top:3px">Keluar / Sign out</button>
     </div>
   </header>
 
@@ -212,47 +206,19 @@ function showApp(){
   document.getElementById('app').style.display='block';
 }
 
-async function signInWithPassword(){
-  const username=(document.getElementById('auth-username').value||'').trim().toLowerCase();
-  const password=document.getElementById('auth-password').value||'';
+async function sendMagicLink(){
+  const email=(document.getElementById('auth-email').value||'').trim().toLowerCase();
   const msg=document.getElementById('auth-message');
   const btn=document.getElementById('auth-send');
-  if(username !== 'admin'){ msg.textContent='Username tidak benar / Incorrect username.'; return; }
-  if(!password){ msg.textContent='Masukkan password / Enter your password.'; return; }
-  btn.disabled=true; msg.textContent='Memeriksa login… / Signing in…';
-  const {error}=await supabaseClient.auth.signInWithPassword({email:AUTH_EMAIL,password});
-  btn.disabled=false;
-  msg.textContent=error ? ('Login gagal: '+error.message) : '';
-}
-
-async function sendMagicLinkOnce(){
-  const msg=document.getElementById('auth-message');
-  const btn=document.getElementById('auth-magic');
-  btn.disabled=true; msg.textContent='Mengirim Magic Link… / Sending Magic Link…';
+  if(email !== AUTH_EMAIL){ msg.textContent='Email tidak diizinkan / This email is not authorized.'; return; }
+  btn.disabled=true; msg.textContent='Mengirim link login… / Sending login link…';
+  const redirectTo=window.location.origin + window.location.pathname;
   const {error}=await supabaseClient.auth.signInWithOtp({
-    email:AUTH_EMAIL,
-    options:{emailRedirectTo:window.location.origin}
+    email,
+    options:{shouldCreateUser:true,emailRedirectTo:redirectTo}
   });
   btn.disabled=false;
-  msg.textContent=error
-    ? ('Tidak bisa mengirim Magic Link: '+error.message)
-    : 'Magic Link sudah dikirim. Buka email, lalu setelah masuk klik “Set password”. / Magic Link sent. Open the email, then click “Set password”.';
-}
-
-async function setPasswordFromSession(){
-  const {data:{session}}=await supabaseClient.auth.getSession();
-  if(!session){ showAuthGate('Sesi login tidak ditemukan. / No active login session.'); return; }
-  const first=prompt('Masukkan password baru. / Enter your new password:');
-  if(first===null) return;
-  if(!first){ alert('Password tidak boleh kosong. / Password cannot be empty.'); return; }
-  const second=prompt('Ulangi password baru. / Repeat your new password:');
-  if(first!==second){ alert('Password tidak sama. / Passwords do not match.'); return; }
-  const {error}=await supabaseClient.auth.updateUser({password:first});
-  if(error){
-    alert('Gagal mengatur password: '+error.message+'\\n\\nJika password terlalu pendek/lemah, gunakan minimal 8 karakter.');
-    return;
-  }
-  alert('Password berhasil disimpan. Selanjutnya login dengan username “admin” + password tersebut. / Password saved. Next time use username “admin” + that password.');
+  msg.textContent=error ? ('Gagal: '+error.message) : 'Magic Link sudah dikirim. Cek email lalu klik link tersebut. / Magic Link sent. Check your email and click it.';
 }
 
 async function signOut(){
