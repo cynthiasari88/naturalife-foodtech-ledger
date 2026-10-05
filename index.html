@@ -744,30 +744,72 @@ function cancelEditOrder(){
   draftLines = [{itemId:'', qty:1, supplier:'foodtech'}];
   renderOrderForm();
 }
-function saveOrder(){
+async function saveOrder(){
   const date = draftDate;
   const channel = draftChannel;
   const received = Number(draftReceived||0);
   const lines = draftLines.filter(l=>l.itemId && l.qty>0).map(l=>({itemId:l.itemId, qty:l.qty, supplier: l.supplier || defaultSupplierFor(l.itemId)}));
   if(!date || !lines.length){ alert('Isi tanggal dan minimal 1 item. / Please fill in the date and at least 1 item.'); return; }
+
+  const now = new Date().toISOString();
+  let order;
+
   if(editingOrderId){
-    const o = state.orders.find(o=>o.id===editingOrderId);
-    if(o){ o.date=date; o.channel=channel; o.lines=lines; o.received=received; o.editedAt=new Date().toISOString(); if(!o.loggedAt) o.loggedAt=o.editedAt; }
-    editingOrderId = null;
+    const existing = state.orders.find(o=>o.id===editingOrderId);
+    if(!existing){ alert('Transaksi tidak ditemukan. / Order not found.'); return; }
+    order = {
+      ...existing,
+      date,
+      channel,
+      lines,
+      received,
+      editedAt: now,
+      loggedAt: existing.loggedAt || now
+    };
   } else {
-    state.orders.push({id:uid(), date, channel, lines, received, loggedAt:new Date().toISOString()});
+    order = {
+      id: uid(),
+      date,
+      channel,
+      lines,
+      received,
+      loggedAt: now
+    };
   }
-  save();
-  draftDate = new Date().toISOString().slice(0,10);
-  draftChannel = 'Shopee';
-  draftReceived = '';
-  draftLines = [{itemId:'', qty:1, supplier:'foodtech'}];
-  renderOrderForm();
-  renderDashboard();
+
+  try{
+    // IMPORTANT: persist the order to Supabase before clearing the form.
+    await persistOrder(order);
+
+    if(editingOrderId){
+      const idx = state.orders.findIndex(o=>o.id===editingOrderId);
+      if(idx>=0) state.orders[idx]=order;
+    } else {
+      state.orders.push(order);
+    }
+
+    editingOrderId = null;
+    await save();
+    draftDate = new Date().toISOString().slice(0,10);
+    draftChannel = 'Shopee';
+    draftReceived = '';
+    draftLines = [{itemId:'', qty:1, supplier:'foodtech'}];
+    renderOrderForm();
+    renderDashboard();
+  }catch(err){
+    alert('Gagal menyimpan penjualan ke cloud: '+err.message+' / Failed to save sale to cloud.');
+  }
 }
-function deleteOrder(id){
-  state.orders = state.orders.filter(o=>o.id!==id);
-  save(); renderOrderForm(); renderDashboard();
+async function deleteOrder(id){
+  try{
+    await removeOrder(id);
+    state.orders = state.orders.filter(o=>o.id!==id);
+    await save();
+    renderOrderForm();
+    renderDashboard();
+  }catch(err){
+    alert('Gagal menghapus penjualan dari cloud: '+err.message+' / Failed to delete sale from cloud.');
+  }
 }
 
 // ---------- CHART ----------
