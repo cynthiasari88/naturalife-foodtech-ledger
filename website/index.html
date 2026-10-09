@@ -139,8 +139,8 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-const SUPABASE_URL = "https://cjampsxrerbfgardejwx.supabase.co";
-const SUPABASE_KEY = "sb_publishable_VG6PSKAoLSI-m7eIgU_Iqw_ikFL2m_g";
+const SUPABASE_URL = "https://fvxbssqitctrdmxysiqb.supabase.co";
+const SUPABASE_KEY = "sb_publishable_2O8WRCv_BAhL7BEVtnTgfQ_GfGzIgFR";
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let products = [];
 let category = "All";
@@ -159,7 +159,7 @@ function saveCart(){localStorage.setItem("naturalife_cart",JSON.stringify(cart))
 function cartItems(){return Object.entries(cart).map(([id,qty])=>{const p=products.find(x=>x.source_product_id===id);return p?{p,qty}:null}).filter(Boolean)}
 function setCategory(next){category=next;document.querySelectorAll(".filter").forEach(b=>b.classList.toggle("active",b.textContent.trim()===next));document.getElementById("shop").scrollIntoView({behavior:"smooth"});renderProducts()}
 async function loadProducts(){
-  const {data,error}=await supabaseClient.from("store_catalog").select("source_product_id,slug,name,category,weight,price,short_description,image_url,featured").eq("active",true).order("featured",{ascending:false}).order("name");
+  const {data,error}=await supabaseClient.from("store_catalog").select("id,source_product_id,slug,name,category,weight,price,short_description,image_url,featured,stock_quantity,stock_status").eq("active",true).order("featured",{ascending:false}).order("name");
   if(error){document.getElementById("catalogNotice").classList.remove("hidden");document.getElementById("catalogNotice").innerHTML="<strong>Catalog connection</strong><span style='color:var(--muted)'>The storefront UI is ready, but the live product catalog could not be loaded right now.</span>";console.error(error);return}
   products=data||[];renderProducts();renderCart()
 }
@@ -195,16 +195,25 @@ function closeCheckout(){document.getElementById("checkoutModal").classList.remo
 async function submitOrder(e){
   e.preventDefault();
   const items=cartItems();if(!items.length)return;
-  const subtotal=items.reduce((s,{p,qty})=>s+Number(p.price)*qty,0);
-  const orderId=crypto.randomUUID();
-  const payload={id:orderId,customer_name:document.getElementById("customerName").value.trim(),phone:document.getElementById("phone").value.trim(),email:document.getElementById("email").value.trim()||null,address:document.getElementById("address").value.trim(),city:document.getElementById("city").value.trim(),notes:document.getElementById("notes").value.trim()||null,subtotal,delivery_fee:0,total:subtotal,status:"pending"};
-  const st=document.getElementById("formStatus");st.innerHTML="<span style='color:var(--muted)'>Submitting…</span>";
-  const {error}=await supabaseClient.from("store_orders").insert(payload);
-  if(error){st.innerHTML="<span class='error'>Could not create the order request. Please try again.</span>";console.error(error);return}
-  const rows=items.map(({p,qty})=>({id:crypto.randomUUID(),order_id:orderId,product_id:p.source_product_id,product_name:p.name,qty,unit_price:p.price,line_total:Number(p.price)*qty}));
-  const {error:itemError}=await supabaseClient.from("store_order_items").insert(rows);
-  if(itemError){st.innerHTML="<span class='error'>Order request was created but line items could not be saved. Please contact Naturalife.</span>";console.error(itemError);return}
-  cart={};saveCart();st.innerHTML="<span class='success'>Order request received. Naturalife Bali can now confirm availability and delivery.</span>";e.target.reset();document.getElementById("city").value="Bali";
+  const st=document.getElementById("formStatus");
+  st.innerHTML="<span style='color:var(--muted)'>Submitting…</span>";
+  const orderItems=items.map(({p,qty})=>({product_id:p.id,qty}));
+  const {data,error}=await supabaseClient.rpc("place_store_order",{
+    p_customer_name:document.getElementById("customerName").value.trim(),
+    p_phone:document.getElementById("phone").value.trim(),
+    p_email:document.getElementById("email").value.trim()||null,
+    p_address:document.getElementById("address").value.trim(),
+    p_city:document.getElementById("city").value.trim()||"Bali",
+    p_notes:document.getElementById("notes").value.trim()||null,
+    p_delivery_fee:0,
+    p_payment_method:"manual",
+    p_items:orderItems
+  });
+  if(error){st.innerHTML="<span class='error'>Could not create the order. Please check product availability or try again.</span>";console.error(error);return}
+  cart={};saveCart();
+  const orderNumber=data?.order_id ? String(data.order_id).slice(0,8).toUpperCase() : "received";
+  st.innerHTML="<span class='success'>Order request received. Reference: "+orderNumber+". Naturalife Bali will confirm stock, delivery and payment.</span>";
+  e.target.reset();document.getElementById("city").value="Bali";
 }
 document.getElementById("year").textContent=new Date().getFullYear();
 loadProducts();
