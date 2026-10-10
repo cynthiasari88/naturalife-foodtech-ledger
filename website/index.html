@@ -212,14 +212,14 @@
 <main id="home">
 <section class="hero"><div class="shell"><div class="hero-grid">
   <div class="hero-copy">
-    <span class="eyebrow">Naturalife Bali · Natural Ingredients</span>
-    <h1>Natural ingredients for a healthier life.</h1>
-    <p>Discover thoughtfully selected flours, breads, dumplings and pantry essentials designed for everyday cooking, baking and better living in Bali.</p>
+    <span class="eyebrow" id="storeHeroEyebrow">Naturalife Bali · Natural Ingredients</span>
+    <h1 id="storeHeroTitle">Natural ingredients for a healthier life.</h1>
+    <p id="storeHeroDescription">Discover thoughtfully selected flours, breads, dumplings and pantry essentials designed for everyday cooking, baking and better living in Bali.</p>
     <div class="actions"><a class="btn" href="#shop">Shop products</a><a class="btn secondary" href="#categories">Explore categories</a></div>
   </div>
   <div class="hero-media">
     <img src="https://media.canva.com/v2/image-resize/format:PNG/height:200/quality:100/uri:ifs%3A%2F%2FM%2F0d7d17df-3587-48fb-8866-0b45ed830fb9/watermark:F/width:188?csig=AAAAAAAAAAAAAAAAAAAAAHyqNZxuZ7FMqnlnQtj24h2Wvql8JXm21p78vxBmGacA&exp=1791206320&osig=AAAAAAAAAAAAAAAAAAAAABUuWOE-AWIxaCcx0Bdz0NFxcnXmPhvb9vzJo4HSnseH&signer=media-rpc&token=AAIAAU0AJDBkN2QxN2RmLTM1ODctNDhmYi04ODY2LTBiNDVlZDgzMGZiOQAAAAABoQw3Z4D04XKU_lqe4usPYnhcovq_vnWotd4ftF-cgvBRcPr9pA&x-canva-quality=thumbnail" alt="Naturalife Bali natural food products">
-    <div class="floating-note"><strong>Made for everyday living.</strong><br>Natural ingredients, clear product information and simple ordering.</div>
+    <div class="floating-note"><strong id="storeHeroNoteTitle">Made for everyday living.</strong><br><span id="storeHeroNoteText">Natural ingredients, clear product information and simple ordering.</span></div>
   </div>
 </div></div></section>
 
@@ -301,8 +301,26 @@ const fallbackImages = {
 function money(n){return new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(Number(n||0))}
 function escapeHtml(s){return String(s??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]))}
 function saveCart(){localStorage.setItem("naturalife_cart",JSON.stringify(cart));renderCart()}
-function cartItems(){return Object.entries(cart).map(([id,qty])=>{const p=products.find(x=>x.source_product_id===id);return p?{p,qty}:null}).filter(Boolean)}
+function cartItems(){return Object.entries(cart).map(([id,qty])=>{const p=products.find(x=>x.id===id||x.source_product_id===id);return p?{p,qty}:null}).filter(Boolean)}
 function setCategory(next){category=next;document.querySelectorAll(".filter").forEach(b=>b.classList.toggle("active",b.textContent.trim()===next));document.getElementById("shop").scrollIntoView({behavior:"smooth"});renderProducts()}
+async function loadStoreSettings(){
+  const {data,error}=await supabaseClient.from("store_settings").select("*").eq("id",true).maybeSingle();
+  if(error){console.warn("Store settings unavailable",error);return}
+  if(!data)return;
+  const setText=(id,value)=>{const el=document.getElementById(id);if(el&&value)el.textContent=value};
+  setText("storeHeroEyebrow",data.hero_eyebrow);
+  setText("storeHeroTitle",data.hero_title);
+  setText("storeHeroDescription",data.hero_description);
+  setText("storeHeroNoteTitle",data.hero_note_title);
+  setText("storeHeroNoteText",data.hero_note_text);
+  if(data.hero_image_url){const img=document.getElementById("storeHeroImage");if(img)img.src=data.hero_image_url}
+  if(data.site_name)document.title=data.site_name+" — Natural Ingredients & Gluten-Free Foods";
+  if(data.announcement_text){
+    let bar=document.getElementById("storeAnnouncement");
+    if(!bar){bar=document.createElement("div");bar.id="storeAnnouncement";bar.style.cssText="background:#314a35;color:#fffdf8;text-align:center;padding:10px 16px;font-size:13px;letter-spacing:.02em";const hero=document.querySelector(".hero");if(hero)hero.parentNode.insertBefore(bar,hero)}
+    bar.textContent=data.announcement_text;
+  }
+}
 async function loadProducts(){
   const {data,error}=await supabaseClient.from("store_catalog").select("id,source_product_id,slug,name,category,weight,price,short_description,image_url,featured,stock_quantity,stock_status").eq("active",true).order("featured",{ascending:false}).order("name");
   if(error){document.getElementById("catalogNotice").classList.remove("hidden");document.getElementById("catalogNotice").innerHTML="<strong>Catalog connection</strong><span style='color:var(--muted)'>The storefront UI is ready, but the live product catalog could not be loaded right now.</span>";console.error(error);return}
@@ -315,7 +333,7 @@ function renderProducts(){
   if(!list.length){el.innerHTML="<div class='seo-strip' style='grid-column:1/-1'>No products match this filter yet.</div>";return}
   el.innerHTML=list.map(p=>{
     const img=p.image_url||fallbackImages[p.category]||fallbackImages["Other Ingredients"];
-    return `<article class="product"><div class="product-media"><img src="${img}" alt="${escapeHtml(p.name)} — Naturalife Bali"><span class="badge">${escapeHtml(p.category)}</span></div><div class="product-body"><div class="meta">${escapeHtml(p.weight)}</div><h3>${escapeHtml(p.name)}</h3><div class="meta">${escapeHtml(p.short_description)}</div><div class="row"><span class="price">${money(p.price)}</span><span class="meta">Bali</span></div><button class="add" onclick="addToCart('${p.source_product_id}')">Add to cart</button></div></article>`
+    return `<article class="product"><div class="product-media"><img src="${img}" alt="${escapeHtml(p.name)} — Naturalife Bali"><span class="badge">${escapeHtml(p.category)}</span></div><div class="product-body"><div class="meta">${escapeHtml(p.weight)}</div><h3>${escapeHtml(p.name)}</h3><div class="meta">${escapeHtml(p.short_description)}</div><div class="row"><span class="price">${money(p.price)}</span><span class="meta">Bali</span></div><button class="add" onclick="addToCart('${p.id}')">Add to cart</button></div></article>`
   }).join("")
 }
 function addToCart(id){cart[id]=(cart[id]||0)+1;saveCart();openDrawer()}
@@ -324,7 +342,7 @@ function renderCart(){
   const items=cartItems();const body=document.getElementById("cartBody");
   if(!items.length){body.innerHTML="<div class='seo-strip'><strong>Your cart is empty.</strong><span style='color:var(--muted)'>Add a few Naturalife products to start an order.</span></div>";document.getElementById("subtotal").textContent=money(0);return}
   let sub=0;
-  body.innerHTML=items.map(({p,qty})=>{sub+=Number(p.price)*qty;const img=p.image_url||fallbackImages[p.category]||fallbackImages["Other Ingredients"];return `<div class="cart-item"><img src="${img}" alt="${escapeHtml(p.name)}"><div><strong>${escapeHtml(p.name)}</strong><div class="meta">${escapeHtml(p.weight)} · ${money(p.price)}</div><div class="qty"><button onclick="changeQty('${p.source_product_id}',-1)">−</button><span>${qty}</span><button onclick="changeQty('${p.source_product_id}',1)">+</button></div></div><strong>${money(Number(p.price)*qty)}</strong></div>`}).join("");
+  body.innerHTML=items.map(({p,qty})=>{sub+=Number(p.price)*qty;const img=p.image_url||fallbackImages[p.category]||fallbackImages["Other Ingredients"];return `<div class="cart-item"><img src="${img}" alt="${escapeHtml(p.name)}"><div><strong>${escapeHtml(p.name)}</strong><div class="meta">${escapeHtml(p.weight)} · ${money(p.price)}</div><div class="qty"><button onclick="changeQty('${p.id}',-1)">−</button><span>${qty}</span><button onclick="changeQty('${p.id}',1)">+</button></div></div><strong>${money(Number(p.price)*qty)}</strong></div>`}).join("");
   document.getElementById("subtotal").textContent=money(sub)
 }
 function openDrawer(){document.getElementById("drawer").classList.add("open");document.getElementById("backdrop").classList.add("open");renderCart()}
@@ -361,7 +379,7 @@ async function submitOrder(e){
   e.target.reset();document.getElementById("city").value="Bali";
 }
 document.getElementById("year").textContent=new Date().getFullYear();
-loadProducts();
+loadStoreSettings();loadProducts();
 </script>
 </body>
 </html>
