@@ -50,6 +50,151 @@
     .mobile-menu{display:none}.hidden{display:none!important}
     @media(max-width:980px){.navlinks{display:none}.mobile-menu{display:grid}.hero-grid,.feature-band,.about{grid-template-columns:1fr}.hero-media{min-height:420px}.products{grid-template-columns:repeat(3,1fr)}.cat-grid{grid-template-columns:repeat(2,1fr)}.trust{grid-template-columns:repeat(2,1fr)}.footer-grid{grid-template-columns:1fr 1fr}}
     @media(max-width:680px){.shell{padding:0 16px}.hero{padding-top:28px}.hero-copy{padding:42px 28px}.hero h1{font-size:46px}.hero p{font-size:15px}.products{grid-template-columns:1fr 1fr}.cat-grid{grid-template-columns:1fr 1fr}.trust{grid-template-columns:1fr 1fr}.formgrid{grid-template-columns:1fr}.footer-grid{grid-template-columns:1fr}.topbar{height:70px}.brand{min-width:0}.brand img{width:96px;height:56px}.section-head{display:block}.section-head h2{font-size:34px;margin-bottom:8px}}
+
+    /* Naturalife Store redesign — responsive natural minimalist */
+    :root{--cream:#F4F1E8;--paper:#FFFEFA;--ink:#202B22;--muted:#6C756A;--sage:#344D38;--sage2:#71836A;--line:#E3DFD3;--shadow:0 20px 60px rgba(35,49,37,.075)}
+    body{background:var(--cream);letter-spacing:.005em}
+    .shell{max-width:1320px;padding-left:clamp(18px,4vw,56px);padding-right:clamp(18px,4vw,56px)}
+    .topbar{height:82px;background:rgba(250,248,242,.92);border-bottom-color:rgba(52,77,56,.12)}
+    .brand img{width:128px;height:66px}
+    .nav{gap:clamp(14px,2vw,30px)}
+    .navlinks{gap:clamp(14px,2vw,28px);font-weight:600;font-size:13px}
+    .iconbtn{transition:transform .2s ease,background .2s ease;border-color:#DADFD4}
+    .iconbtn:hover{background:#E9EDE4;transform:translateY(-1px)}
+    .hero{padding-top:clamp(28px,5vw,64px);padding-bottom:22px}
+    .hero-grid{grid-template-columns:1fr 1fr;min-height:clamp(460px,45vw,610px);border-radius:30px;border-color:#E1DDCF;box-shadow:0 22px 65px rgba(42,55,43,.07)}
+    .hero-copy{padding:clamp(30px,5.4vw,76px)}
+    .eyebrow{letter-spacing:.18em;font-size:11px}
+    .hero h1{font-size:clamp(42px,5.2vw,72px);line-height:.99;max-width:600px;margin:20px 0 18px}
+    .hero p{font-size:clamp(15px,1.4vw,18px);max-width:490px}
+    .actions{flex-wrap:wrap;gap:10px}
+    .btn{padding:13px 20px;border-radius:999px;transition:transform .2s,background .2s;box-shadow:none}
+    .btn:hover{transform:translateY(-2px);background:#263B2A}
+    .btn.secondary{background:transparent;box-shadow:none}
+    .btn.secondary:hover{background:#EDF0E8}
+    .hero-media{min-height:clamp(460px,45vw,610px);background:#E5E6D9}
+    .hero-media img{object-fit:cover}
+    .floating-note{left:clamp(14px,2vw,26px);bottom:clamp(14px,2vw,26px);border-radius:16px;line-height:1.6}
+    .trust{padding:18px 0 44px;gap:12px}
+    .trust-card{border-radius:16px;padding:19px;background:rgba(255,254,250,.8);transition:transform .2s,border-color .2s}
+    .trust-card:hover{transform:translateY(-3px);border-color:#BAC5B4}
+    .trust-card .k{font-size:14px}
+    .trust-card small{line-height:1.5}
+    .section{padding:clamp(34px,5vw,66px) 0}
+    .section-head{margin-bottom:28px}
+    .section-head h2{font-size:clamp(32px,3.5vw,48px);line-height:1.08}
+    .section-head p{font-size:14px;line-height:1.8}
+    .cat-grid{gap:16px}
+    .cat{border-radius:20px;min-height:0;transition:transform .22s,box-shadow .22s,border-color .22s}
+    .cat:hover{transform:translateY(-4px);box-shadow:var(--shadow);border-color:#B9C5B5}
+    .cat img{height:clamp(145px,16vw,210px);background:#ECEDE4}
+    .cat-body{padding:17px 18px 19px}
+    .cat-body strong{font-family:"Playfair Display",Georgia,serif;font-size:19px;font-weight:600}
+    .cat-body span{font-size:12px;line-height:1.5}
+    .feature-band{border-radius:26px;box-shadow:var(--shadow)}
+    .feature-copy{padding:clamp(28px,5vw,62px)}
+    .feature-copy h2{font-size:clamp(34px,4vw,52px);line-height:1.04}
+    .feature-copy p{font-size:14px;line-height:1.8}
+    .feature-media img{min-height:clamp(300px,34vw,440px)}
+    #search{min-width:min(280px,100%)!important;width:min(100%,330px);outline:none;transition:border-color .2s,box-shadow .2s}
+    #search:focus,.field input:focus,.field textarea:focus{border-color:#84977D;box-shadow:0 0 0 3px rgba(113,131,106,.13)}
+    .filters{gap:8px}
+    .filter{padding:9px 14px;border-color:#DADFD4;color:#4E5C4C;transition:background .18s,border-color .18s}
+    .filter:hover{border-color:#9CAC96}
+    .filter.active{background:var(--sage);border-color:var(--sage)}
+    .products{grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
+    .product{border-radius:20px;min-height:0;transition:transform .22s,box-shadow .22s,border-color .22s}
+    .product:hover{transform:translateY(-4px);box-shadow:var(--shadow);border-color:#C4CCBE}
+    .product-media{height:auto;aspect-ratio:1/1;background:#ECEDE4}
+    .product-media img{transition:transform .35s}
+    .product:hover .product-media img{transform:scale(1.035)}
+    .badge{font-size:10px;letter-spacing:.02em;padding:6px 9px}
+    .product-body{padding:16px;gap:8px}
+    .product-body h3{font-size:clamp(17px,1.6vw,21px);line-height:1.2}
+    .meta{line-height:1.55}
+    .price{font-size:17px}
+    .add{border-radius:999px;padding:11px 14px;transition:background .18s,color .18s,transform .18s}
+    .add:hover{transform:translateY(-1px)}
+    .about{gap:clamp(22px,4vw,56px)}
+    .about-media{border-radius:24px;min-height:380px}
+    .about-copy{padding:clamp(8px,2vw,28px) 0}
+    .about-copy h2{font-size:clamp(34px,3.8vw,48px);line-height:1.08}
+    .about-copy p{font-size:14px}
+    .seo-strip{border-radius:16px;padding:20px;line-height:1.7}
+    .footer{background:#EDEDE3;padding:44px 0 28px}
+    .footer-grid{gap:clamp(18px,3vw,40px)}
+    .footer h4{color:#435441}
+    .footer p,.footer a{line-height:1.9}
+    .drawer{box-shadow:-20px 0 60px rgba(31,42,34,.12)}
+    .drawer-head,.drawer-foot{padding:22px 24px}
+    .drawer-body{padding:12px 24px}
+    .cart-item{grid-template-columns:72px minmax(0,1fr) auto}
+    .modal-card{box-shadow:0 24px 90px rgba(13,18,14,.2)}
+    .notice{line-height:1.65}
+    @media(max-width:980px){
+      .hero-grid{grid-template-columns:1fr 1fr;min-height:440px}
+      .hero-copy{padding:clamp(24px,4vw,42px)}
+      .hero h1{font-size:clamp(40px,6vw,58px)}
+      .hero-media{min-height:440px}
+      .products{grid-template-columns:repeat(3,minmax(0,1fr))}
+      .cat img{height:180px}
+      .feature-copy{padding:36px}
+      .about-media{min-height:320px}
+    }
+    @media(max-width:680px){
+      .shell{padding-left:16px;padding-right:16px}
+      .topbar{height:70px}
+      .brand img{width:100px;height:56px}
+      .nav{gap:10px}
+      .navicons{margin-left:auto}
+      .iconbtn{width:38px;height:38px}
+      .hero{padding-top:22px}
+      .hero-grid{grid-template-columns:1fr;border-radius:22px}
+      .hero-copy{padding:34px 25px 30px}
+      .hero h1{font-size:clamp(42px,11vw,54px);max-width:440px}
+      .hero p{font-size:15px}
+      .hero-media{min-height:300px;height:72vw;max-height:390px}
+      .floating-note{max-width:235px;font-size:12px}
+      .trust{padding-bottom:22px;gap:9px}
+      .trust-card{padding:14px;border-radius:14px}
+      .trust-card .k{font-size:13px}
+      .trust-card small{font-size:11px}
+      .section{padding:35px 0}
+      .section-head{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+      .section-head h2{font-size:35px}
+      .cat-grid{gap:10px}
+      .cat{border-radius:16px}
+      .cat img{height:clamp(112px,33vw,170px)}
+      .cat-body{padding:12px}
+      .cat-body strong{font-size:17px}
+      .feature-band{border-radius:22px}
+      .feature-copy{padding:30px 24px}
+      .feature-copy h2{font-size:38px}
+      .feature-media img{min-height:250px;height:68vw}
+      #search{width:100%;min-width:0!important}
+      .products{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      .product{border-radius:15px}
+      .product-media{aspect-ratio:1/1}
+      .product-body{padding:12px;gap:6px}
+      .product-body h3{font-size:17px}
+      .product .meta{font-size:11px}
+      .price{font-size:15px}
+      .add{padding:10px 8px;font-size:12px}
+      .about{grid-template-columns:1fr;gap:18px}
+      .about-media{min-height:250px;height:68vw;max-height:360px}
+      .about-copy h2{font-size:37px}
+      .footer-grid{grid-template-columns:1fr 1fr;gap:22px}
+      .modal{padding:10px}
+      .modal-card{padding:18px;border-radius:18px}
+    }
+    @media(max-width:380px){
+      .products{grid-template-columns:1fr 1fr;gap:8px}
+      .product-body{padding:10px}
+      .cat-body strong{font-size:15px}
+      .trust-card{padding:11px}
+      .actions .btn{padding:12px 14px;font-size:13px}
+    }
+
   </style>
 </head>
 <body>
@@ -88,10 +233,10 @@
 <section id="categories" class="section"><div class="shell">
   <div class="section-head"><div><span class="eyebrow">Discover</span><h2>Shop by category</h2></div><p>Start with the way you shop. Browse flours and grains, dumplings and snacks, breads, or everyday pantry ingredients.</p></div>
   <div class="cat-grid">
-    <a class="cat" href="#shop" onclick="setCategory('Flours & Grains')"><img src="https://media.canva.com/v2/image-resize/format:JPG/height:200/quality:75/uri:ifs%3A%2F%2FM%2F5ccc5ae8-a13d-45dc-ac3a-0955486fc845/watermark:F/width:112?csig=AAAAAAAAAAAAAAAAAAAAADRIYFUm_cLcaLTbTxZsZvuQeLig-SZh7c_V8WgnOktb&exp=1791205498&osig=AAAAAAAAAAAAAAAAAAAAALyBTI__QKIDCLzh_zfIs0hs73o1qAGcm7IxiIlRss7o&signer=media-rpc&token=AAIAAU0AJDYyY2ViYzM4LWExM2QtNDdkYy1hYzNhLTA5NTU0ODZmYzg0NQAAAAABoQwq3JDEQi6SvwZn2tZcghYWRFL5BEmOdjlIFEhFJqkg2u8bWw&x-canva-quality=thumbnail" alt="Naturalife gluten-free flours"></a>
-    <a class="cat" href="#shop" onclick="setCategory('Dumplings & Snacks')"><img src="https://media.canva.com/v2/image-resize/format:PNG/height:200/quality:100/uri:ifs%3A%2F%2FM%2Fa626a2c0-6f45-486e-80d9-e4335ee03728/watermark:F/width:170?csig=AAAAAAAAAAAAAAAAAAAAADbWkCmd8QwxQ-iMJ-VhYBEvGYON3Y38wNW8ZG7h5g7V&exp=1791204024&osig=AAAAAAAAAAAAAAAAAAAAAONnRYxIGargYuSO7v3o9xp8qxo_T8cgJSFceQlckOJX&signer=media-rpc&token=AAIAAU0AJGEyMjZhMmMwLTZmNDUtNDg2ZS04MGQ5LWU0MzM1ZWUwMzcyOAAAAAABoQwUXsCV6deJ54uQ3zyYQYHD2J8e0AQCBmV7HmSmPELjAUsjow&x-canva-quality=thumbnail" alt="Naturalife dumplings and gyoza"></a>
-    <a class="cat" href="#shop" onclick="setCategory('Breads')"><img src="https://media.canva.com/v2/image-resize/format:PNG/height:200/quality:100/uri:ifs%3A%2F%2FM%2F0d7d17df-3587-48fb-8866-0b45ed830fb9/watermark:F/width:188?csig=AAAAAAAAAAAAAAAAAAAAAHyqNZxuZ7FMqnlnQtj24h2Wvql8JXm21p78vxBmGacA&exp=1791206320&osig=AAAAAAAAAAAAAAAAAAAAABUuWOE-AWIxaCcx0Bdz0NFxcnXmPhvb9vzJo4HSnseH&signer=media-rpc&token=AAIAAU0AJDBkN2QxN2RmLTM1ODctNDhmYi04ODY2LTBiNDVlZDgzMGZiOQAAAAABoQw3Z4D04XKU_lqe4usPYnhcovq_vnWotd4ftF-cgvBRcPr9pA&x-canva-quality=thumbnail" alt="Naturalife bread and baked foods"></a>
-    <a class="cat" href="#shop" onclick="setCategory('Other Ingredients')"><img src="https://media.canva.com/v2/image-resize/format:PNG/height:200/quality:100/uri:ifs%3A%2F%2FM%2F0d7d17df-3587-48fb-8866-0b45ed830fb9/watermark:F/width:188?csig=AAAAAAAAAAAAAAAAAAAAAHyqNZxuZ7FMqnlnQtj24h2Wvql8JXm21p78vxBmGacA&exp=1791206320&osig=AAAAAAAAAAAAAAAAAAAAABUuWOE-AWIxaCcx0Bdz0NFxcnXmPhvb9vzJo4HSnseH&signer=media-rpc&token=AAIAAU0AJDBkN2QxN2RmLTM1ODctNDhmYi04ODY2LTBiNDVlZDgzMGZiOQAAAAABoQw3Z4D04XKU_lqe4usPYnhcovq_vnWotd4ftF-cgvBRcPr9pA&x-canva-quality=thumbnail" alt="Naturalife pantry ingredients"></a>
+    <a class="cat" href="#shop" onclick="setCategory('Flours & Grains')"><img src="https://media.canva.com/v2/image-resize/format:JPG/height:200/quality:75/uri:ifs%3A%2F%2FM%2F5ccc5ae8-a13d-45dc-ac3a-0955486fc845/watermark:F/width:112?csig=AAAAAAAAAAAAAAAAAAAAADRIYFUm_cLcaLTbTxZsZvuQeLig-SZh7c_V8WgnOktb&exp=1791205498&osig=AAAAAAAAAAAAAAAAAAAAALyBTI__QKIDCLzh_zfIs0hs73o1qAGcm7IxiIlRss7o&signer=media-rpc&token=AAIAAU0AJDYyY2ViYzM4LWExM2QtNDdkYy1hYzNhLTA5NTU0ODZmYzg0NQAAAAABoQwq3JDEQi6SvwZn2tZcghYWRFL5BEmOdjlIFEhFJqkg2u8bWw&x-canva-quality=thumbnail" alt="Naturalife gluten-free flours"><div class="cat-body"><strong>Flours &amp; Grains</strong><span>For baking and everyday cooking</span></div></a>
+    <a class="cat" href="#shop" onclick="setCategory('Dumplings & Snacks')"><img src="https://media.canva.com/v2/image-resize/format:PNG/height:200/quality:100/uri:ifs%3A%2F%2FM%2Fa626a2c0-6f45-486e-80d9-e4335ee03728/watermark:F/width:170?csig=AAAAAAAAAAAAAAAAAAAAADbWkCmd8QwxQ-iMJ-VhYBEvGYON3Y38wNW8ZG7h5g7V&exp=1791204024&osig=AAAAAAAAAAAAAAAAAAAAAONnRYxIGargYuSO7v3o9xp8qxo_T8cgJSFceQlckOJX&signer=media-rpc&token=AAIAAU0AJGEyMjZhMmMwLTZmNDUtNDg2ZS04MGQ5LWU0MzM1ZWUwMzcyOAAAAAABoQwUXsCV6deJ54uQ3zyYQYHD2J8e0AQCBmV7HmSmPELjAUsjow&x-canva-quality=thumbnail" alt="Naturalife dumplings and gyoza"><div class="cat-body"><strong>Dumplings &amp; Snacks</strong><span>Easy favourites to share</span></div></a>
+    <a class="cat" href="#shop" onclick="setCategory('Breads')"><img src="https://media.canva.com/v2/image-resize/format:PNG/height:200/quality:100/uri:ifs%3A%2F%2FM%2F0d7d17df-3587-48fb-8866-0b45ed830fb9/watermark:F/width:188?csig=AAAAAAAAAAAAAAAAAAAAAHyqNZxuZ7FMqnlnQtj24h2Wvql8JXm21p78vxBmGacA&exp=1791206320&osig=AAAAAAAAAAAAAAAAAAAAABUuWOE-AWIxaCcx0Bdz0NFxcnXmPhvb9vzJo4HSnseH&signer=media-rpc&token=AAIAAU0AJDBkN2QxN2RmLTM1ODctNDhmYi04ODY2LTBiNDVlZDgzMGZiOQAAAAABoQw3Z4D04XKU_lqe4usPYnhcovq_vnWotd4ftF-cgvBRcPr9pA&x-canva-quality=thumbnail" alt="Naturalife bread and baked foods"><div class="cat-body"><strong>Breads</strong><span>Fresh and artisanal bakery</span></div></a>
+    <a class="cat" href="#shop" onclick="setCategory('Other Ingredients')"><img src="https://media.canva.com/v2/image-resize/format:PNG/height:200/quality:100/uri:ifs%3A%2F%2FM%2F0d7d17df-3587-48fb-8866-0b45ed830fb9/watermark:F/width:188?csig=AAAAAAAAAAAAAAAAAAAAAHyqNZxuZ7FMqnlnQtj24h2Wvql8JXm21p78vxBmGacA&exp=1791206320&osig=AAAAAAAAAAAAAAAAAAAAABUuWOE-AWIxaCcx0Bdz0NFxcnXmPhvb9vzJo4HSnseH&signer=media-rpc&token=AAIAAU0AJDBkN2QxN2RmLTM1ODctNDhmYi04ODY2LTBiNDVlZDgzMGZiOQAAAAABoQw3Z4D04XKU_lqe4usPYnhcovq_vnWotd4ftF-cgvBRcPr9pA&x-canva-quality=thumbnail" alt="Naturalife pantry ingredients"><div class="cat-body"><strong>Pantry Ingredients</strong><span>Everyday essentials for your kitchen</span></div></a>
   </div>
 </div></section>
 
