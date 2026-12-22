@@ -191,7 +191,7 @@ function normalizeState(items, orders, payments, checks){
     id:i.id,name:i.name,weight:i.weight||'',price:Number(i.price||0),foodtech:Number(i.foodtech||0),ownSupplier:!!i.own_supplier
   }));
   const orderMap={};
-  (orders||[]).forEach(o=>{ orderMap[o.id]={id:o.id,date:o.date,channel:o.channel,received:Number(o.received||0),lines:[],loggedAt:o.logged_at||undefined,editedAt:o.edited_at||undefined}; });
+  (orders||[]).forEach(o=>{ orderMap[o.id]={id:o.id,date:o.date,channel:o.channel,received:Number(o.received||0),lines:[],loggedAt:o.logged_at||undefined,editedAt:o.edited_at||undefined,orderNo:o.order_no||'',orderTime:o.order_time||'',needsCheck:!!o.needs_check,source:o.source||''}; });
   (window.__orderLines||[]).forEach(l=>{
     if(orderMap[l.order_id]) orderMap[l.order_id].lines.push({itemId:l.item_id,qty:Number(l.qty||0),supplier:l.supplier});
   });
@@ -246,7 +246,14 @@ async function deleteProduct(id){
   if(error) throw error;
 }
 async function persistOrder(order){
-  const {error:oe}=await supabaseClient.from('orders').upsert({id:order.id,date:order.date,channel:order.channel,received:Number(order.received||0),logged_at:order.loggedAt||new Date().toISOString(),edited_at:order.editedAt||null});
+  const base={id:order.id,date:order.date,channel:order.channel,received:Number(order.received||0),logged_at:order.loggedAt||new Date().toISOString(),edited_at:order.editedAt||null};
+  const extra={order_no:order.orderNo||null,order_time:order.orderTime||null,needs_check:!!order.needsCheck,source:order.source||null};
+  let {error:oe}=await supabaseClient.from('orders').upsert({...base,...extra});
+  if(oe && /order_no|order_time|needs_check|'source'|schema cache|column/i.test(oe.message||'') && oe.code!=='23505'){
+    // Kolom baru belum dibuat di Supabase: penjualan biasa tetap bisa disimpan; impor screenshot butuh migrasi SQL.
+    if(order.orderNo || order.source==='screenshot') throw new Error('Kolom baru di Supabase belum dibuat. Jalankan SQL migrasi dulu. / New Supabase columns are missing — run the migration SQL first.');
+    ({error:oe}=await supabaseClient.from('orders').upsert(base));
+  }
   if(oe) throw oe;
   const {error:de}=await supabaseClient.from('order_lines').delete().eq('order_id',order.id);
   if(de) throw de;
@@ -406,6 +413,8 @@ function exportExcel(){
       const countsFt = it ? lineCountsAsFoodtechDebt(l, it) : false;
       ordersRows.push({
         Tanggal: o.date,
+        'Waktu pemesanan': o.orderTime ? o.orderTime.slice(11,16) : '',
+        'No. Pesanan': o.orderNo || '',
         Channel: o.channel,
         Item: it ? it.name : '(item dihapus)',
         Qty: l.qty,
@@ -572,6 +581,7 @@ let draftLines = [{itemId:'', qty:1, supplier:'foodtech'}];
 let draftDate = new Date().toISOString().slice(0,10);
 let draftChannel = 'Shopee';
 let draftReceived = '';
+let draftOrderNo = '';
 let editingOrderId = null;
 let salesFilterMonth = 'all';
 let salesFilterItem = 'all';
@@ -632,7 +642,12 @@ function renderOrderForm(){
     const itemsTxt = o.lines.map(l=>{const it=state.items.find(i=>i.id===l.itemId); return it? `${it.name}×${l.qty}` : '?';}).join(', ');
     const loggedTxt = fmtDateTime(o.editedAt || o.loggedAt);
     const loggedHtml = loggedTxt ? `<br><span class="pill" style="margin-top:3px">📝 ${loggedTxt}</span>` : '';
-    return `<tr><td>${o.date}<br><span class="pill">${o.channel}</span>${loggedHtml}</td><td style="max-width:120px">${itemsTxt}</td><td class="num">${rp(o.received)}</td><td class="num" style="color:${profit>=0?'var(--credit)':'var(--debt)'}">${rp(profit)}</td><td><button class="btn-ghost" onclick="editOrder('${o.id}')" style="margin-right:4px">✎</button><button class="btn-del" onclick="deleteOrder('${o.id}')">✕</button></td></tr>`;
+    const chColor = CHANNEL_COLORS[o.channel];
+    const chPill = `<span class="pill" style="${chColor? `background:${chColor};color:#fff;border-color:${chColor}`:''}">${o.channel}</span>`;
+    const noHtml = o.orderNo ? `<br><span class="pill" style="font-family:var(--font-num);margin-top:3px">#${escHtml(o.orderNo)}</span>` : '';
+    const timeHtml = o.orderTime ? ` <span style="font-size:11px;color:var(--sub)">${escHtml(o.orderTime.slice(11,16))}</span>` : '';
+    const checkHtml = o.needsCheck ? `<br><span class="pill" style="background:var(--gold);color:#fff;border:none;margin-top:3px">⚠ cek item / check items</span>` : '';
+    return `<tr><td>${o.date}${timeHtml}<br>${chPill}${noHtml}${checkHtml}${loggedHtml}</td><td style="max-width:120px">${itemsTxt}</td><td class="num">${rp(o.received)}</td><td class="num" style="color:${profit>=0?'var(--credit)':'var(--debt)'}">${rp(profit)}</td><td><button class="btn-ghost" onclick="editOrder('${o.id}')" style="margin-right:4px">✎</button><button class="btn-del" onclick="deleteOrder('${o.id}')">✕</button></td></tr>`;
   }).join('');
   const allLoggedTimes = state.orders.map(o=>o.editedAt || o.loggedAt).filter(Boolean).sort();
   const lastLogged = allLoggedTimes.length ? allLoggedTimes[allLoggedTimes.length-1] : null;
@@ -657,6 +672,7 @@ function renderOrderForm(){
 
   el.innerHTML = `
     ${lastLoggedHtml}
+    ${editingOrderId ? '' : importCardHtml()}
     <div class="card">
       <h3>${editingOrderId? 'Edit transaksi / Edit Transaction' : 'Catat penjualan / Record Sale'}</h3>
       <label>Tanggal / Date</label>
@@ -667,6 +683,8 @@ function renderOrderForm(){
         <option ${draftChannel==='Tokped'?'selected':''}>Tokped</option>
         <option ${draftChannel==='Direct'?'selected':''}>Direct</option>
       </select>
+      <label>Nomor pesanan (opsional) / Order No. (optional)</label>
+      <input id="ord-no" value="${escHtml(draftOrderNo)}" oninput="draftOrderNo=this.value" placeholder="mis. 261220DKKXJ52V">
       <label>Item terjual / Items Sold</label>
       <div id="lines">${linesHtml}</div>
       <button class="btn-ghost" onclick="addLine()">+ Tambah item / Add Item</button>
@@ -732,6 +750,7 @@ function editOrder(id){
   draftDate = o.date;
   draftChannel = o.channel;
   draftReceived = o.received;
+  draftOrderNo = o.orderNo || '';
   draftLines = o.lines.map(l=>({itemId:l.itemId, qty:l.qty, supplier: l.supplier || defaultSupplierFor(l.itemId)}));
   renderOrderForm();
   document.getElementById('view-order').scrollIntoView({behavior:'smooth'});
@@ -741,6 +760,7 @@ function cancelEditOrder(){
   draftDate = new Date().toISOString().slice(0,10);
   draftChannel = 'Shopee';
   draftReceived = '';
+  draftOrderNo = '';
   draftLines = [{itemId:'', qty:1, supplier:'foodtech'}];
   renderOrderForm();
 }
@@ -751,6 +771,10 @@ async function saveOrder(){
   const lines = draftLines.filter(l=>l.itemId && l.qty>0).map(l=>({itemId:l.itemId, qty:l.qty, supplier: l.supplier || defaultSupplierFor(l.itemId)}));
   if(!date || !lines.length){ alert('Isi tanggal dan minimal 1 item. / Please fill in the date and at least 1 item.'); return; }
 
+  const orderNo = String(draftOrderNo||'').trim();
+  if(orderNo && state.orders.some(o=>o.id!==editingOrderId && o.orderNo && String(o.orderNo).trim().toLowerCase()===orderNo.toLowerCase())){
+    alert('Nomor pesanan ini sudah tercatat di transaksi lain. / This order number is already recorded in another transaction.'); return;
+  }
   const now = new Date().toISOString();
   let order;
 
@@ -763,6 +787,8 @@ async function saveOrder(){
       channel,
       lines,
       received,
+      orderNo,
+      needsCheck: false,
       editedAt: now,
       loggedAt: existing.loggedAt || now
     };
@@ -770,6 +796,7 @@ async function saveOrder(){
     order = {
       id: uid(),
       date,
+      orderNo,
       channel,
       lines,
       received,
@@ -793,6 +820,7 @@ async function saveOrder(){
     draftDate = new Date().toISOString().slice(0,10);
     draftChannel = 'Shopee';
     draftReceived = '';
+    draftOrderNo = '';
     draftLines = [{itemId:'', qty:1, supplier:'foodtech'}];
     renderOrderForm();
     renderDashboard();
@@ -810,6 +838,424 @@ async function deleteOrder(id){
   }catch(err){
     alert('Gagal menghapus penjualan dari cloud: '+err.message+' / Failed to delete sale from cloud.');
   }
+}
+
+// ---------- SCREENSHOT OCR PARSER ----------
+// Membaca teks hasil OCR screenshot pesanan Shopee / Tokopedia lalu mengisi
+// nomor pesanan, waktu pemesanan, item + jumlah, dan penghasilan.
+const OCR_MONTHS = {jan:1,feb:2,mar:3,apr:4,mei:5,may:5,jun:6,jul:7,agu:8,agt:8,ags:8,aug:8,sep:9,okt:10,oct:10,nov:11,des:12,dec:12};
+
+function ocrPad(n){ return String(n).padStart(2,'0'); }
+function ocrAmount(s){
+  if(!s) return 0;
+  s = String(s).replace(/,\d{1,2}$/,'');          // buang desimal ,00
+  const digits = s.replace(/[^\d]/g,'');
+  return digits ? Number(digits) : 0;
+}
+function ocrLev(a,b){
+  if(a===b) return 0;
+  const m=a.length, n=b.length;
+  if(!m) return n; if(!n) return m;
+  let prev = Array.from({length:n+1},(_,j)=>j);
+  for(let i=1;i<=m;i++){
+    const cur=[i];
+    for(let j=1;j<=n;j++){
+      cur[j] = Math.min(prev[j]+1, cur[j-1]+1, prev[j-1]+(a[i-1]===b[j-1]?0:1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+function ocrTokens(str){
+  let t = String(str||'').toLowerCase();
+  t = t.replace(/gluten[\s-]*free/g,' gf ').replace(/bebas\s*gluten/g,' gf ');
+  t = t.replace(/\(repack\)|repack/g,' ');
+  t = t.replace(/[^a-z0-9\s]/g,' ');
+  const stop = new Set(['all','purpose','high','spi','the','and','dan','yang','with','for','isolate','premium','original','default','pcs','pack','gram','gr','tepung','ready','stock']);
+  return t.split(/\s+/).filter(w=>w && w.length>1 && !stop.has(w) && !/^\d+$/.test(w) && !/^\d+(g|gr|kg|ml)$/.test(w));
+}
+function ocrWeight(str){
+  const m = String(str||'').toLowerCase().match(/(\d+(?:[.,]\d+)?)\s*(kg|gram|gr|g|ml)\b/);
+  if(!m) return null;
+  let v = parseFloat(m[1].replace(',','.'));
+  if(m[2]==='kg') v*=1000;
+  return v;
+}
+function ocrTokenHit(tok, set){
+  if(set.has(tok)) return true;
+  if(tok.length>=5) for(const w of set){ if(w.length>=5 && ocrLev(tok,w)<=1) return true; }
+  return false;
+}
+// Cocokkan teks produk marketplace ke daftar item. Mengembalikan tebakan terbaik + tingkat keyakinan.
+function ocrMatchItem(raw, items){
+  const textOrder = ocrTokens(raw);
+  const textTokens = new Set(textOrder);
+  const w = ocrWeight(raw);
+  const scored = items.map(it=>{
+    const itTokens = ocrTokens(it.name);
+    if(!itTokens.length) return {it, score:0, hits:0};
+    const hits = itTokens.filter(t=>ocrTokenHit(t, textTokens)).length;
+    let score = hits/itTokens.length;
+    const iw = ocrWeight(it.name) || (/^\d/.test(String(it.weight||'')) && /\bg\b|kg|ml/i.test(it.weight) ? ocrWeight(it.weight) : null);
+    if(w!=null && iw!=null){ score += (Math.abs(w-iw)<1 ? 0.25 : -0.35); }
+    // item bernama lebih spesifik (lebih banyak kata cocok) menang saat seri
+    score += hits*0.01;
+    // kata nama produk biasanya di awal judul; deskripsi tambahan ("gluten free") di belakang
+    const pos = itTokens.map(t=>textOrder.findIndex(w=>w===t || (t.length>=5 && w.length>=5 && ocrLev(t,w)<=1))).filter(i=>i>=0);
+    if(pos.length) score -= (pos.reduce((a,b)=>a+b,0)/pos.length)*0.01;
+    return {it, score, hits};
+  }).filter(x=>x.hits>0).sort((a,b)=>b.score-a.score);
+  if(!scored.length) return {itemId:'', conf:0, flag:true, alt:[]};
+  const top = scored[0], second = scored[1];
+  const gap = second ? top.score - second.score : 1;
+  const sure = top.score >= 0.95 && gap >= 0.2;
+  return {itemId: top.it.id, conf: Math.min(1, Math.max(0, top.score)), flag: !sure, alt: scored.slice(0,3).map(s=>s.it.id)};
+}
+
+function ocrDetectChannel(text){
+  let tp = 0, sp = 0;
+  if(/yang\s*dibayar\s*pembeli/i.test(text)) tp+=2;
+  if(/informasi\s*pesanan/i.test(text)) tp+=2;
+  if(/perkiraan\s*jumlah/i.test(text)) tp+=2;
+  if(/lihat\s*logistik/i.test(text)) tp+=1;
+  if(/\bID\s*Pesanan\b/i.test(text)) tp+=1;
+  if(/tanggal\s*pemesanan/i.test(text)) tp+=1;
+  if(/tokopedia|tiktok/i.test(text)) tp+=2;
+  if(/rincian\s*pesanan/i.test(text)) sp+=2;
+  if(/penghasilan\s*akhir/i.test(text)) sp+=2;
+  if(/No\.?\s*Pesanan/i.test(text)) sp+=1;
+  if(/waktu\s*pemesanan/i.test(text)) sp+=1;
+  if(/cetak\s*label|rincian\s*pickup/i.test(text)) sp+=1;
+  if(/shopee/i.test(text)) sp+=2;
+  if(tp===sp) return '';
+  return tp>sp ? 'Tokped' : 'Shopee';
+}
+
+function ocrFindOrderNo(text, channel){
+  let m;
+  if(channel==='Tokped'){
+    m = text.match(/ID\s*Pesanan\D{0,4}(\d{12,22})/i);
+    if(m) return m[1];
+  }
+  m = text.match(/No\.?\s*Pesanan\D{0,4}([A-Z0-9]{10,20})/i);
+  if(m) return m[1].toUpperCase();
+  m = text.match(/ID\s*Pesanan\D{0,4}(\d{12,22})/i);
+  if(m) return m[1];
+  m = text.match(/\b(\d{6}[A-Z0-9]{6,10})\b/);
+  if(m) return m[1];
+  m = text.match(/\b(\d{15,20})\b/);
+  return m ? m[1] : '';
+}
+
+function ocrFindDateTime(text){
+  // Cari tanggal setelah kata "pemesanan" dulu; kalau tidak ada, ambil yang pertama di teks.
+  const idx = text.search(/pemesanan/i);
+  const zones = idx>=0 ? [text.slice(idx), text] : [text];
+  for(const z of zones){
+    let m = z.match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|Mei|May|Jun|Jul|Agu|Agt|Ags|Aug|Sep|Okt|Oct|Nov|Des|Dec)[a-z]*\.?\s+(\d{4})(?:\D{1,4}(\d{1,2})[:.](\d{2}))?/i);
+    if(m){
+      const mo = OCR_MONTHS[m[2].slice(0,3).toLowerCase()];
+      return {date:`${m[3]}-${ocrPad(mo)}-${ocrPad(m[1])}`, time: m[4]!=null ? `${ocrPad(m[4])}:${m[5]}` : ''};
+    }
+    m = z.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\D{1,4}(\d{1,2})[:.](\d{2}))?/);
+    if(m) return {date:`${m[3]}-${ocrPad(m[2])}-${ocrPad(m[1])}`, time: m[4]!=null ? `${ocrPad(m[4])}:${m[5]}` : ''};
+  }
+  return {date:'', time:''};
+}
+
+function ocrFindEarnings(text, channel){
+  const amt = '(?:Rp|R\\s?p)\\.?\\s*([\\d][\\d.,]*)';
+  const tries = channel==='Tokped'
+    ? [new RegExp('Perkiraan\\s*jumlah[^\\d\\n]{0,18}?'+amt,'i'), new RegExp('Penghasilan\\s*Anda[\\s\\S]{0,60}?'+amt,'i')]
+    : [new RegExp('Penghasilan\\s*Akhir[^\\d\\n]{0,18}?'+amt,'i'), new RegExp('Rincian\\s*Penghasilan[^\\d\\n]{0,18}?'+amt,'i')];
+  for(const re of tries){
+    const m = text.match(re);
+    if(m){ const v = ocrAmount(m[1]); if(v) return v; }
+  }
+  return 0;
+}
+
+function ocrFindLines(text){
+  const lines = text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const priceRe = /(?:Rp|R\s?p)\.?\s*\d/i;
+  const stopBack = /(>\s*$|metode\s*pembayaran|online\s*payment|pembayaran\s*pembeli|informasi\s*pesanan|rincian\s*pesanan|^\W*stokesy|kartu\s*kredit)/i;
+  const stopFwd = /^(default|varian|variasi|\(?\s*(?:Rp|R\s?p)|yang\s*dibayar|metode|subtotal|no\.?\s*pesanan|waktu|id\s*pesanan)/i;
+  const qtyEnd = /(?:^|[\s\-=|:©»~_])[x×]\s?(\d{1,3})\s*$/i;
+  const found = [];
+  for(let i=0;i<lines.length;i++){
+    const ln = lines[i];
+    if(priceRe.test(ln) && !/^\W*[x×]\s?\d/i.test(ln)) {
+      // baris harga "(Rp71.800 x 2)" = penegas jumlah untuk produk di atasnya
+      const mm = ln.match(/\(?\s*(?:Rp|R\s?p)\.?\s*[\d.,]+\s*[x×]\s*(\d{1,3})\s*\)?/i);
+      if(mm && found.length){ found[found.length-1].qtyConfirm = Number(mm[1]); }
+      continue;
+    }
+    const m = ln.match(qtyEnd);
+    if(!m) continue;
+    const qty = Number(m[1]);
+    if(!qty) continue;
+    const nameParts = [ln.replace(qtyEnd,'').replace(/[\s\-=|:©»~_]+$/,'').trim()];
+    // mundur: baris nama yang terbungkus ke atas
+    for(let b=i-1, n=0; b>=0 && n<2; b--, n++){
+      const p = lines[b];
+      if(stopBack.test(p) || priceRe.test(p) || qtyEnd.test(p)) break;
+      if(!/[A-Za-z]{3,}/.test(p)) break;
+      nameParts.unshift(p);
+    }
+    // maju: lanjutan nama di bawah penanda jumlah
+    for(let f=i+1, n=0; f<lines.length && n<2; f++, n++){
+      const p = lines[f];
+      if(stopFwd.test(p) || priceRe.test(p) || qtyEnd.test(p)) break;
+      if(!/[A-Za-z]{3,}/.test(p)) break;
+      nameParts.push(p);
+    }
+    const raw = nameParts.join(' ').replace(/^[^A-Za-z0-9(]+/,'')
+      .replace(/Tampilkan\s*selengkapnya\s*v?/ig,' ')
+      .replace(/[…]|\.{2,}/g,' ')
+      .replace(/\s{2,}/g,' ').trim();
+    if(raw.length>=3) found.push({raw, qty, qtyConfirm:null});
+  }
+  return found.map(f=>({raw:f.raw, qty: f.qtyConfirm || f.qty}));
+}
+
+function parseOrderText(text, items){
+  const channel = ocrDetectChannel(text);
+  const orderNo = ocrFindOrderNo(text, channel);
+  const dt = ocrFindDateTime(text);
+  const received = ocrFindEarnings(text, channel || 'Shopee');
+  const lines = ocrFindLines(text).map(f=>{
+    const mt = ocrMatchItem(f.raw, items);
+    return {raw:f.raw, qty:f.qty, itemId:mt.itemId, conf:mt.conf, flag:mt.flag};
+  });
+  return {channel, orderNo, date:dt.date, time:dt.time, received, lines};
+}
+
+if(typeof module!=='undefined' && module.exports) module.exports = {parseOrderText, ocrMatchItem, ocrTokens};
+
+// ---------- IMPORT DARI SCREENSHOT (OCR di browser) ----------
+let importQueue = [];
+let tessWorkerPromise = null;
+let ocrProgressCb = null;
+
+function loadTesseract(){
+  if(window.Tesseract) return Promise.resolve();
+  return new Promise((res,rej)=>{
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    s.onload = ()=>res();
+    s.onerror = ()=>rej(new Error('Gagal memuat modul OCR. Cek koneksi internet lalu coba lagi. / Could not load the OCR module. Check your internet connection.'));
+    document.head.appendChild(s);
+  });
+}
+function getOcrWorker(){
+  if(!tessWorkerPromise){
+    tessWorkerPromise = loadTesseract()
+      .then(()=>Tesseract.createWorker(['ind','eng'], 1, {logger:m=>{ if(ocrProgressCb) ocrProgressCb(m); }}))
+      .catch(e=>{ tessWorkerPromise = null; throw e; });
+  }
+  return tessWorkerPromise;
+}
+function imageToCanvas(file){
+  return new Promise((res,rej)=>{
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = ()=>{
+      const maxW = 1800;
+      const sc = img.width > maxW ? maxW/img.width : 1;
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width*sc); c.height = Math.round(img.height*sc);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      const t = document.createElement('canvas');
+      const ts = Math.min(1, 120/img.width);
+      t.width = Math.round(img.width*ts); t.height = Math.round(img.height*ts);
+      t.getContext('2d').drawImage(img,0,0,t.width,t.height);
+      URL.revokeObjectURL(url);
+      res({canvas:c, thumb:t.toDataURL('image/jpeg',0.6)});
+    };
+    img.onerror = ()=>{ URL.revokeObjectURL(url); rej(new Error('File bukan gambar yang valid. / Not a valid image.')); };
+    img.src = url;
+  });
+}
+function refreshImportQueue(){
+  const el = document.getElementById('import-queue');
+  if(el) el.innerHTML = importQueueHtml();
+}
+async function handleImportFiles(fileList){
+  const files = Array.from(fileList||[]).filter(f=>/^image\//.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name));
+  if(!files.length) return;
+  const entries = files.map(f=>({id:uid(), name:f.name, file:f, thumb:'', status:'queued', progress:0, text:'', draft:null, error:''}));
+  importQueue.push(...entries);
+  refreshImportQueue();
+  for(const e of entries){ await processImportEntry(e); }
+  const inp = document.getElementById('import-file'); if(inp) inp.value = '';
+}
+async function processImportEntry(e){
+  try{
+    e.status = 'reading'; e.progress = 0; refreshImportQueue();
+    const {canvas, thumb} = await imageToCanvas(e.file);
+    e.thumb = thumb; refreshImportQueue();
+    ocrProgressCb = m=>{
+      if(m && m.status==='recognizing text'){ e.progress = Math.round((m.progress||0)*100); }
+      else if(m && m.status){ e.progressNote = m.status; }
+      refreshImportQueue();
+    };
+    const worker = await getOcrWorker();
+    const {data} = await worker.recognize(canvas);
+    ocrProgressCb = null;
+    e.text = data.text || '';
+    const p = parseOrderText(e.text, state.items);
+    e.draft = {
+      channel: p.channel || 'Shopee',
+      channelGuessed: !p.channel,
+      orderNo: p.orderNo,
+      dt: p.date ? `${p.date}T${p.time||'00:00'}` : '',
+      received: p.received || '',
+      lines: (p.lines.length ? p.lines : [{raw:'', qty:1, itemId:'', conf:0, flag:true}]).map(l=>({
+        raw:l.raw, qty:l.qty, itemId:l.itemId, flag:l.flag,
+        supplier: l.itemId ? defaultSupplierFor(l.itemId) : 'foodtech'
+      }))
+    };
+    e.file = null;
+    e.status = 'ready';
+  }catch(err){
+    ocrProgressCb = null;
+    e.status = 'error'; e.error = String(err && err.message || err);
+  }
+  refreshImportQueue();
+}
+function impFind(id){ return importQueue.find(x=>x.id===id); }
+function impIsDup(orderNo, exceptId){
+  const n = String(orderNo||'').trim().toLowerCase();
+  if(!n) return false;
+  return state.orders.some(o=>o.orderNo && String(o.orderNo).trim().toLowerCase()===n)
+      || importQueue.some(q=>q.id!==exceptId && q.draft && String(q.draft.orderNo||'').trim().toLowerCase()===n);
+}
+function impSet(id, field, val){
+  const e = impFind(id); if(!e||!e.draft) return;
+  e.draft[field] = val;
+  if(field==='orderNo'){
+    const w = document.getElementById('imp-dup-'+id);
+    if(w) w.style.display = impIsDup(val, id) ? 'block' : 'none';
+  }
+}
+function impSetChannel(id, val){ const e=impFind(id); if(!e||!e.draft) return; e.draft.channel = val; e.draft.channelGuessed = false; refreshImportQueue(); }
+function impSetLine(id, idx, field, val){
+  const e = impFind(id); if(!e||!e.draft) return;
+  const l = e.draft.lines[idx]; if(!l) return;
+  if(field==='itemId'){ l.itemId = val; l.flag = false; l.supplier = val ? defaultSupplierFor(val) : 'foodtech'; refreshImportQueue(); }
+  else if(field==='qty'){ l.qty = Number(val)||0; }
+  else { l[field] = val; }
+}
+function impAddLine(id){ const e=impFind(id); if(!e||!e.draft) return; e.draft.lines.push({raw:'', qty:1, itemId:'', flag:false, supplier:'foodtech'}); refreshImportQueue(); }
+function impRemoveLine(id, idx){ const e=impFind(id); if(!e||!e.draft) return; e.draft.lines.splice(idx,1); if(!e.draft.lines.length) e.draft.lines.push({raw:'', qty:1, itemId:'', flag:false, supplier:'foodtech'}); refreshImportQueue(); }
+function impDiscard(id){ importQueue = importQueue.filter(x=>x.id!==id); refreshImportQueue(); }
+function impRetry(id){ const e=impFind(id); if(e) impDiscard(id); }
+async function impSave(id){
+  const e = impFind(id); if(!e||!e.draft||e.saving) return;
+  const d = e.draft;
+  const orderNo = String(d.orderNo||'').trim();
+  if(!d.dt){ alert('Isi waktu pemesanan. / Please fill in the order time.'); return; }
+  if(orderNo && impIsDup(orderNo, id)){ alert('Nomor pesanan ini sudah tercatat. / This order number is already recorded.'); return; }
+  const lines = d.lines.filter(l=>l.itemId && l.qty>0).map(l=>({itemId:l.itemId, qty:l.qty, supplier:l.supplier || defaultSupplierFor(l.itemId)}));
+  if(!lines.length){ alert('Pilih minimal 1 item. / Please choose at least 1 item.'); return; }
+  const skipped = d.lines.filter(l=>!l.itemId && l.raw).length;
+  if(skipped && !confirm(skipped+' baris belum dipilih item-nya dan tidak akan disimpan. Lanjut? / '+skipped+' line(s) have no item chosen and will not be saved. Continue?')) return;
+  if(!Number(d.received) && !confirm('Penghasilan masih 0. Tetap simpan? / Earnings are still 0. Save anyway?')) return;
+  const order = {
+    id:uid(), date:d.dt.slice(0,10), orderTime:d.dt, orderNo, channel:d.channel, lines,
+    received:Number(d.received||0), source:'screenshot', needsCheck: d.lines.some(l=>l.flag && l.itemId), loggedAt:new Date().toISOString()
+  };
+  e.saving = true;
+  try{
+    await persistOrder(order);
+    state.orders.push(order);
+    importQueue = importQueue.filter(x=>x.id!==id);
+    await save();
+    renderOrderForm(); renderDashboard();
+  }catch(err){
+    e.saving = false;
+    const msg = (err && (err.code==='23505' || /duplicate key/i.test(err.message||''))) ? 'Nomor pesanan ini sudah tercatat di database. / This order number already exists in the database.' : (err && err.message || err);
+    alert('Gagal menyimpan pesanan ke cloud: '+msg);
+  }
+}
+function impItemOptions(selected){
+  return `<option value="">— pilih item / choose item —</option>` + [...state.items].sort((a,b)=>a.name.localeCompare(b.name))
+    .map(i=>`<option value="${i.id}" ${i.id===selected?'selected':''}>${i.name} (${i.weight})</option>`).join('');
+}
+function escHtml(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function importQueueHtml(){
+  if(!importQueue.length) return '';
+  return importQueue.map(e=>{
+    const head = `<div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:8px">
+      ${e.thumb? `<img src="${e.thumb}" alt="" style="width:54px;border-radius:6px;border:1px solid var(--line)">` : ''}
+      <div style="flex:1;min-width:0"><div style="font-size:12px;color:var(--sub);word-break:break-all">${escHtml(e.name)}</div>`;
+    if(e.status==='queued' || e.status==='reading'){
+      const pct = e.status==='reading' && e.progress ? ` ${e.progress}%` : '';
+      const note = e.status==='queued' ? 'Menunggu antrean… / Queued…' : (e.progress? 'Membaca teks… / Reading text…'+pct : 'Menyiapkan pembaca (pertama kali agak lama, perlu internet)… / Preparing reader (first time takes longer, needs internet)…');
+      return `<div class="imp-item" style="border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px">${head}<div style="font-size:13px">⏳ ${note}</div></div></div></div>`;
+    }
+    if(e.status==='error'){
+      return `<div class="imp-item" style="border:1px solid var(--debt);border-radius:12px;padding:12px;margin-top:10px">${head}<div style="font-size:13px;color:var(--debt)">${escHtml(e.error)}</div></div><button class="btn-ghost" onclick="impDiscard('${e.id}')">Tutup / Close</button></div>`;
+    }
+    const d = e.draft;
+    const color = CHANNEL_COLORS[d.channel] || 'var(--line)';
+    const amtLabel = d.channel==='Tokped' ? 'Perkiraan jumlah (Tokopedia) / Estimated amount' : (d.channel==='Shopee' ? 'Penghasilan akhir (Shopee) / Final earnings' : 'Penghasilan / Earnings');
+    const warns = [];
+    if(d.channelGuessed) warns.push('Channel tidak terdeteksi, cek pilihan channel. / Channel not detected — please check.');
+    if(!d.orderNo) warns.push('Nomor pesanan tidak terbaca. / Order number not read.');
+    if(!d.dt) warns.push('Waktu pemesanan tidak terbaca. / Order time not read.');
+    if(!Number(d.received)) warns.push('Penghasilan tidak terbaca. / Earnings not read.');
+    const linesHtml = d.lines.map((l,i)=>{
+      const badge = !l.itemId ? `<span class="pill" style="background:var(--debt);color:#fff;border:none">⚠ tidak cocok — pilih item / no match</span>`
+        : (l.flag ? `<span class="pill" style="background:var(--gold);color:#fff;border:none">⚠ tebakan — mohon dicek / guess — please check</span>` : `<span class="pill">✓ cocok / matched</span>`);
+      return `<div style="border-top:1px dashed var(--line);padding-top:8px;margin-top:8px">
+        ${l.raw? `<div style="font-size:11px;color:var(--sub);margin-bottom:4px">Terbaca / Read: “${escHtml(l.raw)}”</div>` : ''}
+        <div class="lineitem">
+          <select onchange="impSetLine('${e.id}',${i},'itemId',this.value)">${impItemOptions(l.itemId)}</select>
+          <input type="number" min="1" value="${l.qty}" oninput="impSetLine('${e.id}',${i},'qty',this.value)">
+          <select class="sup-select" onchange="impSetLine('${e.id}',${i},'supplier',this.value)">
+            <option value="foodtech" ${l.supplier==='foodtech'?'selected':''}>Supplier: Foodtech</option>
+            <option value="other" ${l.supplier==='other'?'selected':''}>Supplier: Lainnya / Other</option>
+          </select>
+          <button class="btn-del" onclick="impRemoveLine('${e.id}',${i})">✕</button>
+        </div>
+        <div style="margin-top:4px">${badge}</div>
+      </div>`;
+    }).join('');
+    return `<div class="imp-item" style="border:1px solid var(--line);border-left:6px solid ${color};border-radius:12px;padding:12px;margin-top:10px">
+      ${head}</div></div>
+      ${warns.length? `<div style="background:var(--bg);border:1px solid var(--gold);border-radius:8px;padding:8px;font-size:12px;margin-bottom:8px">${warns.map(w=>'⚠ '+w).join('<br>')}</div>` : ''}
+      <div id="imp-dup-${e.id}" style="display:${impIsDup(d.orderNo,e.id)?'block':'none'};background:var(--debt);color:#fff;border-radius:8px;padding:8px;font-size:12px;margin-bottom:8px">⚠ Nomor pesanan ini sudah tercatat — tidak bisa disimpan dua kali. / This order number is already recorded.</div>
+      <label>Channel</label>
+      <select onchange="impSetChannel('${e.id}',this.value)">
+        <option value="Shopee" ${d.channel==='Shopee'?'selected':''}>Shopee 🟠</option>
+        <option value="Tokped" ${d.channel==='Tokped'?'selected':''}>Tokopedia 🟢</option>
+        <option value="Direct" ${d.channel==='Direct'?'selected':''}>Direct 🟣</option>
+      </select>
+      <label>Nomor pesanan / Order No.</label>
+      <input value="${escHtml(d.orderNo)}" oninput="impSet('${e.id}','orderNo',this.value)">
+      <label>Waktu pemesanan / Order time</label>
+      <input type="datetime-local" value="${escHtml(d.dt)}" oninput="impSet('${e.id}','dt',this.value)" onchange="impSet('${e.id}','dt',this.value)">
+      <label>Item &amp; jumlah / Items &amp; quantity</label>
+      ${linesHtml}
+      <button class="btn-ghost" style="margin-top:8px" onclick="impAddLine('${e.id}')">+ Tambah item / Add Item</button>
+      <label>${amtLabel}</label>
+      <input type="number" class="num-input" value="${d.received}" oninput="impSet('${e.id}','received',this.value)">
+      <details style="margin-top:8px"><summary style="font-size:12px;color:var(--sub);cursor:pointer">Lihat teks mentah hasil OCR / Show raw OCR text</summary><pre style="white-space:pre-wrap;font-size:11px;color:var(--sub)">${escHtml(e.text)}</pre></details>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" onclick="impSave('${e.id}')">Simpan pesanan / Save Order</button>
+        <button class="btn-ghost" onclick="impDiscard('${e.id}')">Buang / Discard</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+function importCardHtml(){
+  return `<div class="card">
+    <h3>📷 Impor dari screenshot / Import from Screenshot</h3>
+    <p class="export-note" style="margin-top:0">Upload screenshot rincian pesanan Shopee <span style="color:${CHANNEL_COLORS.Shopee}"><b>(oranye)</b></span> atau Tokopedia <span style="color:${CHANNEL_COLORS.Tokped}"><b>(hijau)</b></span>. Aplikasi membaca nomor pesanan, waktu pemesanan, produk, jumlah, dan penghasilan. Cek hasilnya sebelum menyimpan. / Upload Shopee or Tokopedia order-detail screenshots. The app reads order number, order time, products, quantity and earnings. Review before saving.</p>
+    <input type="file" id="import-file" accept="image/*" multiple onchange="handleImportFiles(this.files)">
+    <div id="import-queue">${importQueueHtml()}</div>
+  </div>`;
 }
 
 // ---------- CHART ----------
