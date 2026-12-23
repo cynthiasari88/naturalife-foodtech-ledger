@@ -214,7 +214,7 @@ function normalizeState(items, orders, payments, checks){
   (window.__orderLines||[]).forEach(l=>{
     if(orderMap[l.order_id]) orderMap[l.order_id].lines.push({itemId:l.item_id,qty:Number(l.qty||0),supplier:l.supplier});
   });
-  return {items:products,orders:Object.values(orderMap),payments:(payments||[]).map(p=>({id:p.id,date:p.date,amount:Number(p.amount||0),note:p.note||'',forMonth:p.for_month||null})),itemChecks};
+  return {items:products,orders:Object.values(orderMap),payments:(payments||[]).map(p=>({id:p.id,date:p.date,amount:Number(p.amount||0),note:p.note||'',forMonth:p.for_month||null,category:p.category||'payment'})),itemChecks};
 }
 
 async function loadFromCloud(){
@@ -284,7 +284,13 @@ async function removeOrder(id){
   if(error) throw error;
 }
 async function persistPayment(p){
-  const {error}=await supabaseClient.from('payments').upsert({id:p.id,date:p.date,amount:Number(p.amount||0),note:p.note||'',for_month:p.forMonth||null});
+  const base={id:p.id,date:p.date,amount:Number(p.amount||0),note:p.note||'',for_month:p.forMonth||null};
+  let {error}=await supabaseClient.from('payments').upsert({...base,category:p.category||'payment'});
+  if(error && /category|schema cache|column/i.test(error.message||'')){
+    // Kolom 'category' belum dibuat: transfer Payment tetap bisa disimpan; kategori lain butuh migrasi SQL.
+    if((p.category||'payment')!=='payment') throw new Error('Kolom kategori di Supabase belum dibuat. Jalankan SQL migrasi dulu. / The category column is missing in Supabase — run the migration SQL first.');
+    ({error}=await supabaseClient.from('payments').upsert(base));
+  }
   if(error) throw error;
 }
 async function removePayment(id){
@@ -320,6 +326,15 @@ function orderFoodtechCost(order){
     return s + it.foodtech*l.qty;
   },0);
 }
+// Harga beli = harga yang dibayar sendiri ke supplier lain (baris dengan supplier "Other" / item beli sendiri).
+// Tersimpan di kolom harga Foodtech item; dikurangkan dari profit, tapi TIDAK masuk utang Foodtech.
+function orderOwnCost(order){
+  return order.lines.reduce((s,l)=>{
+    const it = state.items.find(i=>i.id===l.itemId);
+    if(!it || lineCountsAsFoodtechDebt(l, it)) return s;
+    return s + it.foodtech*l.qty;
+  },0);
+}
 function orderGross(order){
   return order.lines.reduce((s,l)=>{
     const it = state.items.find(i=>i.id===l.itemId);
@@ -333,8 +348,9 @@ function computeTotals(){
   const totalFoodtech = state.orders.reduce((s,o)=>s+orderFoodtechCost(o),0);
   const totalPaid = state.payments.reduce((s,p)=>s+Number(p.amount||0),0);
   const remaining = totalFoodtech - totalPaid;
-  const totalProfit = totalReceived - totalFoodtech;
-  return {totalReceived, totalFoodtech, totalPaid, remaining, totalProfit};
+  const totalOwnCost = state.orders.reduce((s,o)=>s+orderOwnCost(o),0);
+  const totalProfit = totalReceived - totalFoodtech - totalOwnCost;
+  return {totalReceived, totalFoodtech, totalPaid, remaining, totalProfit, totalOwnCost};
 }
 function computeMonthly(){
   // Kumpulkan "diterima" dan "utang foodtech" per bulan dari data penjualan
@@ -426,7 +442,7 @@ function exportExcel(){
 
   const ordersRows = [];
   [...state.orders].sort((a,b)=>a.date.localeCompare(b.date)).forEach(o=>{
-    const ft = orderFoodtechCost(o);
+    const ft = orderFoodtechCost(o) + orderOwnCost(o);
     o.lines.forEach(l=>{
       const it = state.items.find(i=>i.id===l.itemId);
       const countsFt = it ? lineCountsAsFoodtechDebt(l, it) : false;
@@ -440,6 +456,8 @@ function exportExcel(){
         Supplier: it ? (countsFt ? 'Foodtech' : 'Other (sudah bayar sendiri)') : '',
         'Harga Foodtech/satuan': it ? (countsFt?it.foodtech:0) : 0,
         'Subtotal utang Foodtech': it ? (countsFt?it.foodtech*l.qty:0) : 0,
+        'Harga beli/satuan (supplier lain)': it ? (countsFt?0:it.foodtech) : 0,
+        'Subtotal harga beli (supplier lain)': it ? (countsFt?0:it.foodtech*l.qty) : 0,
         'Diterima (order)': o.received,
         'Profit (order)': Number(o.received||0)-ft
       });
@@ -456,7 +474,7 @@ function exportExcel(){
   XLSX.utils.book_append_sheet(wb, wsItems, 'Item');
 
   const paymentsRows = [...state.payments].sort((a,b)=>a.date.localeCompare(b.date)).map(p=>({
-    Tanggal: p.date, Catatan: p.note||'', Jumlah: p.amount
+    Tanggal: p.date, Kategori: payCat(p).label, Catatan: p.note||'', 'Untuk utang bulan': p.forMonth ? monthLabel(p.forMonth) : 'Umum / FIFO', Jumlah: p.amount
   }));
   const wsPay = XLSX.utils.json_to_sheet(paymentsRows);
   XLSX.utils.book_append_sheet(wb, wsPay, 'Transfer');
@@ -511,7 +529,7 @@ function exportPDF(){
       startY: doc.lastAutoTable.finalY + 8,
       head: [['Tanggal','Channel','Item','Diterima','Profit']],
       body: recentOrders.map(o=>{
-        const ft = orderFoodtechCost(o);
+        const ft = orderFoodtechCost(o) + orderOwnCost(o);
         const itemsTxt = o.lines.map(l=>{const it=state.items.find(i=>i.id===l.itemId); return it? `${it.name}×${l.qty}` : '?';}).join(', ');
         return [o.date, o.channel, itemsTxt, rp(o.received), rp(Number(o.received||0)-ft)];
       }),
@@ -554,6 +572,11 @@ async function restoreJSON(input){
 }
 
 // ---------- DASHBOARD ----------
+function payBreakdownHtml(){
+  const parts = PAY_CATEGORIES.map(c=>({c, t: state.payments.filter(p=>payCat(p).id===c.id).reduce((s,p)=>s+Number(p.amount||0),0)})).filter(x=>x.t>0);
+  if(parts.length<2) return '';
+  return `<div style="margin-top:6px;font-size:11px;color:var(--sub);line-height:1.5">${parts.map(x=>`<span style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${x.c.color};margin-right:4px"></span>${x.c.label} <b class="num">${rp(x.t)}</b></span>`).join(' &nbsp; ')}</div>`;
+}
 function renderDashboard(){
   const el = document.getElementById('view-dashboard');
   const {totalReceived, totalFoodtech, totalPaid, remaining, totalProfit} = computeTotals();
@@ -572,7 +595,7 @@ function renderDashboard(){
       <div class="card stat"><div class="label">Total diterima (bersih) / Total Received (net)</div><div class="value">${rp(totalReceived)}</div></div>
       <div class="card stat"><div class="label">Total profit / Total Profit</div><div class="value">${rp(totalProfit)}</div></div>
       <div class="card stat"><div class="label">Total utang ke Foodtech / Total Foodtech Debt</div><div class="value">${rp(totalFoodtech)}</div></div>
-      <div class="card stat"><div class="label">Total sudah ditransfer / Total Transferred</div><div class="value">${rp(totalPaid)}</div></div>
+      <div class="card stat"><div class="label">Total sudah ditransfer / Total Transferred</div><div class="value">${rp(totalPaid)}</div>${payBreakdownHtml()}</div>
     </div>
     <div class="card">
       <div class="section-title"><h3>Ringkasan bulanan / Monthly Summary</h3></div>
@@ -627,12 +650,13 @@ function renderOrderForm(){
       <button class="btn-del" onclick="removeLine(${idx})">✕</button>
     </div>`).join('');
 
-  let previewFoodtech=0;
+  let previewFoodtech=0, previewOwn=0;
   draftLines.forEach(l=>{
     const it = state.items.find(i=>i.id===l.itemId);
-    if(it && lineCountsAsFoodtechDebt(l, it)) previewFoodtech += it.foodtech*l.qty;
+    if(!it) return;
+    if(lineCountsAsFoodtechDebt(l, it)) previewFoodtech += it.foodtech*l.qty; else previewOwn += it.foodtech*l.qty;
   });
-  const previewProfit = Number(draftReceived||0) - previewFoodtech;
+  const previewProfit = Number(draftReceived||0) - previewFoodtech - previewOwn;
 
   const availMonths = getAvailableMonths();
   if(salesFilterMonth !== 'all' && !availMonths.includes(salesFilterMonth)) salesFilterMonth = 'all';
@@ -654,7 +678,7 @@ function renderOrderForm(){
   });
   let totalReceived = 0, totalProfit = 0;
   const rows = recentOrders.map(o=>{
-    const ft = orderFoodtechCost(o);
+    const ft = orderFoodtechCost(o) + orderOwnCost(o);
     const profit = Number(o.received||0) - ft;
     totalReceived += Number(o.received||0);
     totalProfit += profit;
@@ -748,12 +772,13 @@ function renderOrderForm(){
   `;
 }
 function updateOrderPreview(){
-  let previewFoodtech=0;
+  let previewFoodtech=0, previewOwn=0;
   draftLines.forEach(l=>{
     const it = state.items.find(i=>i.id===l.itemId);
-    if(it && lineCountsAsFoodtechDebt(l, it)) previewFoodtech += it.foodtech*l.qty;
+    if(!it) return;
+    if(lineCountsAsFoodtechDebt(l, it)) previewFoodtech += it.foodtech*l.qty; else previewOwn += it.foodtech*l.qty;
   });
-  const previewProfit = Number(draftReceived||0) - previewFoodtech;
+  const previewProfit = Number(draftReceived||0) - previewFoodtech - previewOwn;
   const target = document.getElementById('ord-profit-preview');
   if(target) target.textContent = rp(previewProfit);
 }
@@ -1306,6 +1331,7 @@ function getAvailableMonths(){
 function computeItemAccumulation(selMonth){
   const totals = {};
   const foodtechQty = {}; // qty dari baris yang supplier-nya "Foodtech" saja (per-baris, bukan per-item global)
+  const ownQty = {};      // qty dari baris yang dibeli sendiri dari supplier lain
   state.orders.forEach(o=>{
     if(selMonth !== 'all' && monthKey(o.date) !== selMonth) return;
     o.lines.forEach(l=>{
@@ -1314,6 +1340,8 @@ function computeItemAccumulation(selMonth){
       const it = state.items.find(i=>i.id===l.itemId);
       if(it && lineCountsAsFoodtechDebt(l, it)){
         foodtechQty[l.itemId] = (foodtechQty[l.itemId]||0) + q;
+      } else if(it){
+        ownQty[l.itemId] = (ownQty[l.itemId]||0) + q;
       }
     });
   });
@@ -1328,7 +1356,8 @@ function computeItemAccumulation(selMonth){
       qty: totals[id],
       value,
       foodtechValue,
-      profit: value - foodtechValue
+      ownCost: it ? it.foodtech*(ownQty[id]||0) : 0,
+      profit: value - foodtechValue - (it ? it.foodtech*(ownQty[id]||0) : 0)
     };
   });
   return rows;
@@ -1459,7 +1488,7 @@ function renderChart(){
       <label>Bulan / Month</label>
       <select onchange="setItemMonth(this.value)">${monthOptions}</select>
       ${recapBody}
-      <p style="font-size:11px;color:var(--sub);margin:10px 0 0">Akumulasi jumlah (pcs) terjual untuk setiap item pada bulan yang dipilih. "Ke Foodtech" = jumlah yang harus dibayar ke Foodtech untuk item tersebut, dihitung per baris sesuai supplier yang dipilih saat input penjualan. "Profit" = Nilai dikurangi Ke Foodtech. Gunakan "Urutkan" untuk melihat item paling laris/paling jarang terjual, atau paling/kurang menguntungkan. Centang ✓ di sebelah kiri untuk menandai item yang sudah dicocokkan dengan sistem kasir (QuickResto) — status centang tersimpan per bulan. / Accumulated quantity (pcs) sold for every item in the selected month. "To Foodtech" is calculated per line based on the supplier chosen when the sale was recorded. "Profit" = Value minus To Foodtech. Use "Sort by" to see the most/least popular items, or the most/least profitable ones. Tick the ✓ box on the left to mark an item as verified against your cashier system (QuickResto) — the check status is saved per month.</p>
+      <p style="font-size:11px;color:var(--sub);margin:10px 0 0">Akumulasi jumlah (pcs) terjual untuk setiap item pada bulan yang dipilih. "Ke Foodtech" = jumlah yang harus dibayar ke Foodtech untuk item tersebut, dihitung per baris sesuai supplier yang dipilih saat input penjualan. "Profit" = Nilai dikurangi Ke Foodtech dan Harga Beli (item beli sendiri). Gunakan "Urutkan" untuk melihat item paling laris/paling jarang terjual, atau paling/kurang menguntungkan. Centang ✓ di sebelah kiri untuk menandai item yang sudah dicocokkan dengan sistem kasir (QuickResto) — status centang tersimpan per bulan. / Accumulated quantity (pcs) sold for every item in the selected month. "To Foodtech" is calculated per line based on the supplier chosen when the sale was recorded. "Profit" = Value minus To Foodtech and Purchase Price (self-bought items). Use "Sort by" to see the most/least popular items, or the most/least profitable ones. Tick the ✓ box on the left to mark an item as verified against your cashier system (QuickResto) — the check status is saved per month.</p>
     </div>
   `;
 }
@@ -1482,16 +1511,16 @@ function renderItems(){
       <label>Berat/satuan / Weight/Unit</label><input id="it-weight" placeholder="mis. 500 g" value="${ed ? escHtml(ed.weight) : ''}">
       <div class="row">
         <div><label>Harga jual (marketplace) / Selling Price (marketplace)</label><input type="number" class="num-input" id="it-price" placeholder="0" value="${ed ? ed.price : ''}"></div>
-        <div><label>Harga Foodtech / Foodtech Price</label><input type="number" class="num-input" id="it-foodtech" placeholder="0" value="${ed ? ed.foodtech : ''}"></div>
+        <div><label id="it-foodtech-label">${ed && ed.ownSupplier ? 'Harga Beli / Purchase Price' : 'Harga Foodtech / Foodtech Price'}</label><input type="number" class="num-input" id="it-foodtech" placeholder="0" value="${ed ? ed.foodtech : ''}"></div>
       </div>
-      <div class="checkrow"><input type="checkbox" id="it-own" ${ed && ed.ownSupplier ? 'checked' : ''}><label style="margin:0">Beli sendiri dari supplier lain (tidak masuk utang Foodtech) / Bought myself from another supplier (not added to Foodtech debt)</label></div>
+      <div class="checkrow"><input type="checkbox" id="it-own" ${ed && ed.ownSupplier ? 'checked' : ''} onchange="updateItemPriceLabel()"><label style="margin:0">Beli sendiri dari supplier lain (tidak masuk utang Foodtech) / Bought myself from another supplier (not added to Foodtech debt)</label></div>
       ${ed ? `<p class="export-note" style="margin:0 0 8px">Harga yang diubah berlaku untuk semua transaksi item ini, termasuk yang lama. / A changed price applies to every transaction of this item, including past ones.</p>` : ''}
       <button class="btn" onclick="addItem()">${ed ? 'Simpan perubahan / Save Changes' : 'Simpan item / Save Item'}</button>
       ${ed ? `<button class="btn-ghost" style="width:100%;margin-top:8px" onclick="cancelEditItem()">Batal edit / Cancel</button>` : ''}
     </div>
     <div class="card">
       <div class="section-title"><h3>Daftar item / Item List (${state.items.length})</h3></div>
-      <div class="tablewrap"><table><thead><tr><th>Item</th><th class="num">Jual / Sell</th><th class="num">Foodtech</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="tablewrap"><table><thead><tr><th>Item</th><th class="num">Jual / Sell</th><th class="num">Foodtech / Beli</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     </div>
   `;
 }
@@ -1514,6 +1543,10 @@ async function addItem(){
   }catch(err){ alert('Gagal menyimpan item: '+err.message); }
 }
 let editingItemId = null;
+function updateItemPriceLabel(){
+  const own = document.getElementById('it-own'), lab = document.getElementById('it-foodtech-label');
+  if(own && lab) lab.textContent = own.checked ? 'Harga Beli / Purchase Price' : 'Harga Foodtech / Foodtech Price';
+}
 function startEditItem(id){
   editingItemId = id;
   renderItems();
@@ -1555,17 +1588,36 @@ let draftPayDate = new Date().toISOString().slice(0,10);
 let draftPayAmount = '';
 let draftPayMonth = '';
 let draftPayNote = '';
+let draftPayCategory = 'payment';
+let payFilterCategory = 'all';
+const PAY_CATEGORIES = [
+  {id:'payment',     label:'Payment',     short:'Bayar utang Foodtech', sub:'Pembayaran ke Foodtech / Foodtech debt payment', color:'#2F6F5E'},
+  {id:'private',     label:'Private',     short:'Pribadi', sub:'Pribadi: Gosend/makanan/bahan makanan / Personal', color:'#8E5BB5'},
+  {id:'operational', label:'Operational', short:'Operasional', sub:'Operasional: packaging, plastik, dll / Packaging & supplies', color:'#C98A2C'},
+  {id:'b2b',         label:'B2B',         short:'Pengiriman B2B', sub:'B2B: Gosend pickup/pengiriman peralatan / B2B delivery', color:'#3A7CA5'}
+];
+function payCat(p){ return (PAY_CATEGORIES.find(c=>c.id===(p.category||'payment')) || PAY_CATEGORIES[0]); }
+function setPayFilterCategory(v){ payFilterCategory = v; renderPayments(); }
+function payCatPill(p){ const c=payCat(p); return `<span class="pill" style="background:${c.color};color:#fff;border-color:${c.color}">${c.label}</span>`; }
 function renderPayments(){
   const el = document.getElementById('view-payments');
-  const sorted = [...state.payments].sort((a,b)=>b.date.localeCompare(a.date));
+  const sortedAll = [...state.payments].sort((a,b)=>b.date.localeCompare(a.date));
+  if(payFilterCategory!=='all' && !PAY_CATEGORIES.some(c=>c.id===payFilterCategory)) payFilterCategory='all';
+  const sorted = payFilterCategory==='all' ? sortedAll : sortedAll.filter(p=>payCat(p).id===payFilterCategory);
+  const filteredTotal = sorted.reduce((s,p)=>s+Number(p.amount||0),0);
+  const catTotals = PAY_CATEGORIES.map(c=>({...c, total: state.payments.filter(p=>payCat(p).id===c.id).reduce((s,p)=>s+Number(p.amount||0),0)}));
+  const catChips = catTotals.map(c=>`<div style="flex:1 1 130px;border:1px solid var(--line);border-left:5px solid ${c.color};border-radius:10px;padding:8px 10px;background:var(--bg)"><div style="font-size:11px;color:var(--sub)">${c.label}</div><div class="num" style="font-weight:600;font-size:14px">${rp(c.total)}</div></div>`).join('');
+  const catOptions = PAY_CATEGORIES.map(c=>`<option value="${c.id}" ${draftPayCategory===c.id?'selected':''}>${c.label} — ${c.short}</option>`).join('');
+  const filterOptions = `<option value="all" ${payFilterCategory==='all'?'selected':''}>Semua kategori / All categories</option>` + PAY_CATEGORIES.map(c=>`<option value="${c.id}" ${payFilterCategory===c.id?'selected':''}>${c.label}</option>`).join('');
   const payMonthOptions = `<option value="">Umum / FIFO otomatis (bulan tertua dulu) / Oldest unpaid month first</option>`
     + getAvailableMonths().map(m=>`<option value="${m}" ${draftPayMonth===m?'selected':''}>${monthLabel(m)}</option>`).join('');
-  const rows = sorted.map(p=>`<tr><td>${p.date}</td><td>${p.note||''}</td><td><span class="pill">${p.forMonth? monthLabel(p.forMonth) : 'Umum / FIFO'}</span></td><td class="num">${rp(p.amount)}</td><td><button class="btn-ghost" onclick="editPayment('${p.id}')" style="margin-right:4px">✎</button><button class="btn-del" onclick="deletePayment('${p.id}')">✕</button></td></tr>`).join('');
+  const rows = sorted.map(p=>`<tr><td>${p.date}</td><td>${payCatPill(p)}</td><td>${p.note||''}</td><td><span class="pill">${p.forMonth? monthLabel(p.forMonth) : 'Umum / FIFO'}</span></td><td class="num">${rp(p.amount)}</td><td><button class="btn-ghost" onclick="editPayment('${p.id}')" style="margin-right:4px">✎</button><button class="btn-del" onclick="deletePayment('${p.id}')">✕</button></td></tr>`).join('');
   el.innerHTML = `
     <div class="card">
       <h3>${editingPaymentId? 'Edit transfer / Edit Transfer' : 'Catat transfer ke Foodtech / Record Transfer to Foodtech'}</h3>
       <label>Tanggal / Date</label><input type="date" id="pay-date" value="${draftPayDate}">
       <label>Jumlah / Amount</label><input type="number" class="num-input" id="pay-amount" placeholder="0" value="${draftPayAmount}">
+      <label>Kategori / Category</label><select id="pay-category" onchange="draftPayCategory=this.value">${catOptions}</select>
       <label>Utang bulan mana / For which month's debt</label><select id="pay-month">${payMonthOptions}</select>
       <label>Catatan (opsional) / Note (optional)</label><input id="pay-note" placeholder="mis. transfer via Alex" value="${draftPayNote}">
       <div style="display:flex;gap:8px">
@@ -1575,19 +1627,26 @@ function renderPayments(){
     </div>
     <div class="card">
       <div class="section-title"><h3>Riwayat transfer / Transfer History</h3></div>
-      ${sorted.length? `<div class="tablewrap"><table><thead><tr><th>Tgl / Date</th><th>Catatan / Note</th><th>Bulan / Month</th><th class="num">Jumlah / Amount</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty">Belum ada transfer. / No transfers yet.</div>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${catChips}</div>
+      <label>Filter Kategori / Category</label>
+      <select onchange="setPayFilterCategory(this.value)" style="margin-bottom:8px">${filterOptions}</select>
+      ${sorted.length? `<div class="tablewrap"><table><thead><tr><th>Tgl / Date</th><th>Kategori</th><th>Catatan / Note</th><th>Bulan / Month</th><th class="num">Jumlah / Amount</th><th></th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="4"><b>Total (${sorted.length} transfer)</b></td><td class="num"><b>${rp(filteredTotal)}</b></td><td></td></tr></tfoot></table></div>` : `<div class="empty">Belum ada transfer. / No transfers yet.</div>`}
     </div>
   `;
 }
 async function savePayment(){
   const date=document.getElementById('pay-date').value, amount=Number(document.getElementById('pay-amount').value||0);
-  const note=document.getElementById('pay-note').value.trim(), forMonth=document.getElementById('pay-month').value||null;
+  const note=document.getElementById('pay-note').value.trim(), forMonth=document.getElementById('pay-month').value||null, category=document.getElementById('pay-category').value||'payment';
   if(!date || !amount){ alert('Isi tanggal dan jumlah. / Please fill in the date and amount.'); return; }
-  let p;
-  if(editingPaymentId){ p=state.payments.find(x=>x.id===editingPaymentId); if(p) Object.assign(p,{date,amount,note,forMonth}); }
-  else { p={id:uid(),date,amount,note,forMonth}; state.payments.push(p); }
-  try{ await persistPayment(p); editingPaymentId=null; await save(); }catch(err){ alert('Gagal menyimpan transfer: '+err.message); return; }
-  draftPayDate=new Date().toISOString().slice(0,10); draftPayAmount=''; draftPayMonth=''; draftPayNote='';
+  // Simpan ke cloud DULU, baru ubah data di layar — supaya transfer yang gagal tersimpan tidak tertinggal/ganda.
+  const existing = editingPaymentId ? state.payments.find(x=>x.id===editingPaymentId) : null;
+  const p = existing ? {...existing,date,amount,note,forMonth,category} : {id:uid(),date,amount,note,forMonth,category};
+  try{
+    await persistPayment(p);
+    if(existing) Object.assign(existing,p); else state.payments.push(p);
+    editingPaymentId=null; await save();
+  }catch(err){ alert('Gagal menyimpan transfer: '+err.message); return; }
+  draftPayDate=new Date().toISOString().slice(0,10); draftPayAmount=''; draftPayMonth=''; draftPayNote=''; draftPayCategory='payment';
   renderPayments(); renderDashboard();
 }
 function editPayment(id){
@@ -1598,13 +1657,14 @@ function editPayment(id){
   draftPayAmount = p.amount;
   draftPayMonth = p.forMonth || '';
   draftPayNote = p.note || '';
+  draftPayCategory = payCat(p).id;
   renderPayments();
-  document.getElementById('view-payments').scrollIntoView({behavior:'smooth'});
+  const vp=document.getElementById('view-payments'); if(vp && vp.scrollIntoView) vp.scrollIntoView({behavior:'smooth'});
 }
 function cancelEditPayment(){
   editingPaymentId = null;
   draftPayDate = new Date().toISOString().slice(0,10);
-  draftPayAmount = ''; draftPayMonth = ''; draftPayNote = '';
+  draftPayAmount = ''; draftPayMonth = ''; draftPayNote = ''; draftPayCategory = 'payment';
   renderPayments();
 }
 async function deletePayment(id){
