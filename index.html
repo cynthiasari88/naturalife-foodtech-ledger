@@ -690,7 +690,7 @@ function renderOrderForm(){
     const noHtml = o.orderNo ? `<br><span class="pill" style="font-family:var(--font-num);margin-top:3px">#${escHtml(o.orderNo)}</span>` : '';
     const timeHtml = o.orderTime ? ` <span style="font-size:11px;color:var(--sub)">${escHtml(o.orderTime.slice(11,16))}</span>` : '';
     const checkHtml = o.needsCheck ? `<br><span class="pill" style="background:var(--gold);color:#fff;border:none;margin-top:3px">⚠ cek item / check items</span>` : '';
-    return `<tr><td>${o.date}${timeHtml}<br>${chPill}${noHtml}${checkHtml}${loggedHtml}</td><td style="max-width:120px">${itemsTxt}</td><td class="num">${rp(o.received)}</td><td class="num" style="color:${profit>=0?'var(--credit)':'var(--debt)'}">${rp(profit)}</td><td><button class="btn-ghost" onclick="editOrder('${o.id}')" style="margin-right:4px">✎</button><button class="btn-del" onclick="deleteOrder('${o.id}')">✕</button></td></tr>`;
+    return `<tr><td>${o.date}${timeHtml}<br>${chPill}${noHtml}${checkHtml}${loggedHtml}</td><td style="max-width:120px">${itemsTxt}</td><td class="num">${rp(o.received)}</td><td class="num" style="color:${profit>=0?'var(--credit)':'var(--debt)'}">${rp(profit)}</td><td style="width:44px">${dotsBtn(o.id,'editOrder','deleteOrder')}</td></tr>`;
   }).join('');
   const allLoggedTimes = state.orders.map(o=>o.editedAt || o.loggedAt).filter(Boolean).sort();
   const lastLogged = allLoggedTimes.length ? allLoggedTimes[allLoggedTimes.length-1] : null;
@@ -1555,10 +1555,11 @@ function startEditItem(id){
 function cancelEditItem(){ editingItemId = null; renderItems(); }
 // Menu 3 titik (⋮): dipasang di <body> supaya tidak terpotong tabel dan tidak menghapus isi form saat dibuka/ditutup.
 function closeItemMenu(){ const m=document.getElementById('item-menu'); if(m) m.remove(); }
-function toggleItemMenu(id, btn, ev){
+function toggleRowMenu(id, btn, ev, editFn, delFn){
   if(ev) ev.stopPropagation();
+  const key = editFn+':'+id;
   const existing = document.getElementById('item-menu');
-  const sameBtn = existing && existing.dataset.id===id;
+  const sameBtn = existing && existing.dataset.id===key;
   closeItemMenu();
   if(sameBtn) return;
   const r = btn.getBoundingClientRect();
@@ -1566,12 +1567,16 @@ function toggleItemMenu(id, btn, ev){
   const left = Math.max(8, Math.min(window.innerWidth - W - 8, r.right - W));
   const top = (r.bottom + 6 + H > window.innerHeight) ? Math.max(8, r.top - 6 - H) : r.bottom + 6;
   const m = document.createElement('div');
-  m.id = 'item-menu'; m.dataset.id = id;
+  m.id = 'item-menu'; m.dataset.id = key;
   m.style.cssText = `position:fixed;z-index:50;left:${left}px;top:${top}px;width:${W}px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px`;
   m.innerHTML = `
-    <button class="item-menu-btn" onclick="closeItemMenu();startEditItem('${id}')"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Edit</span></button>
-    <button class="item-menu-btn" style="color:var(--debt)" onclick="closeItemMenu();deleteItem('${id}')"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg><span>Hapus / Delete</span></button>`;
+    <button class="item-menu-btn" onclick="closeItemMenu();${editFn}('${id}')"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Edit</span></button>
+    <button class="item-menu-btn" style="color:var(--debt)" onclick="closeItemMenu();${delFn}('${id}')"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg><span>Hapus / Delete</span></button>`;
   document.body.appendChild(m);
+}
+function toggleItemMenu(id, btn, ev){ toggleRowMenu(id, btn, ev, 'startEditItem', 'deleteItem'); }
+function dotsBtn(id, editFn, delFn){
+  return `<button class="item-dots" aria-label="Menu" title="Menu" onclick="toggleRowMenu('${id}',this,event,'${editFn}','${delFn}')"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button>`;
 }
 document.addEventListener('click', e=>{ if(!e.target.closest('#item-menu')) closeItemMenu(); });
 window.addEventListener('scroll', closeItemMenu, true);
@@ -1611,7 +1616,7 @@ function renderPayments(){
   const filterOptions = `<option value="all" ${payFilterCategory==='all'?'selected':''}>Semua kategori / All categories</option>` + PAY_CATEGORIES.map(c=>`<option value="${c.id}" ${payFilterCategory===c.id?'selected':''}>${c.label}</option>`).join('');
   const payMonthOptions = `<option value="">Umum / FIFO otomatis (bulan tertua dulu) / Oldest unpaid month first</option>`
     + getAvailableMonths().map(m=>`<option value="${m}" ${draftPayMonth===m?'selected':''}>${monthLabel(m)}</option>`).join('');
-  const rows = sorted.map(p=>`<tr><td>${p.date}</td><td>${payCatPill(p)}</td><td>${p.note||''}</td><td><span class="pill">${p.forMonth? monthLabel(p.forMonth) : 'Umum / FIFO'}</span></td><td class="num">${rp(p.amount)}</td><td><button class="btn-ghost" onclick="editPayment('${p.id}')" style="margin-right:4px">✎</button><button class="btn-del" onclick="deletePayment('${p.id}')">✕</button></td></tr>`).join('');
+  const rows = sorted.map(p=>`<tr><td>${p.date}</td><td>${payCatPill(p)}</td><td>${p.note||''}</td><td><span class="pill">${p.forMonth? monthLabel(p.forMonth) : 'Umum / FIFO'}</span></td><td class="num">${rp(p.amount)}</td><td style="width:44px">${dotsBtn(p.id,'editPayment','deletePayment')}</td></tr>`).join('');
   el.innerHTML = `
     <div class="card">
       <h3>${editingPaymentId? 'Edit transfer / Edit Transfer' : 'Catat transfer ke Foodtech / Record Transfer to Foodtech'}</h3>
