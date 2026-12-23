@@ -40,7 +40,7 @@ html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-body);-webkit-font-smoothing:antialiased}
 h1,h2,h3{font-family:var(--font-head);margin:0 0 4px;letter-spacing:-0.01em}
 .num{font-family:var(--font-num)}
-#app{max-width:640px;margin:0 auto;padding:20px 16px calc(90px + env(safe-area-inset-bottom,0px))}
+#app{max-width:none;width:100%;margin:0 auto;padding:20px clamp(16px,3vw,48px) calc(90px + env(safe-area-inset-bottom,0px))}
 header.top{position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:10px 0 14px;z-index:5;border-bottom:1px solid var(--line);margin-bottom:18px;display:flex;align-items:center;gap:10px}
 header.top img{height:38px;width:auto;display:block}
 header.top .htext h1{font-size:18px}
@@ -98,6 +98,22 @@ nav.tabs .ic{font-size:18px}
 .filewrap{position:relative;overflow:hidden;display:inline-block;width:100%}
 .filewrap input[type=file]{position:absolute;left:0;top:0;opacity:0;width:100%;height:100%;cursor:pointer}
 #auth-gate{background:var(--bg)}
+.split-left,.split-right{min-width:0}
+/* Layar lebar (laptop/desktop): pakai seluruh lebar halaman. HP & tablet tetap 1 kolom. */
+@media (min-width:960px){
+  .stats{grid-template-columns:repeat(4,1fr)}
+  #view-dashboard.active{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:start}
+  #view-dashboard .hero,#view-dashboard .stats{grid-column:1/-1}
+  #view-dashboard .hero,#view-dashboard .stats,#view-dashboard .card{margin-bottom:0}
+  #view-order.active .split{display:grid;grid-template-columns:minmax(360px,480px) minmax(0,1fr);gap:16px;align-items:start}
+  #view-order .split-right .card{margin-bottom:0}
+  #view-items.active,#view-payments.active{display:grid;grid-template-columns:minmax(340px,440px) minmax(0,1fr);gap:16px;align-items:start}
+  #view-items .card,#view-payments .card{margin-bottom:0}
+  nav.tabs{left:50%;right:auto;transform:translateX(-50%);width:min(760px,100%);border:1px solid var(--line);border-bottom:none;border-radius:16px 16px 0 0}
+}
+@media (min-width:1500px){
+  #view-order.active .split{grid-template-columns:minmax(400px,520px) minmax(0,1fr)}
+}
 </style>
 </head>
 <body>
@@ -675,6 +691,7 @@ function renderOrderForm(){
 
   el.innerHTML = `
     ${lastLoggedHtml}
+    <div class="split"><div class="split-left">
     ${editingOrderId ? '' : importCardHtml()}
     <div class="card">
       <h3>${editingOrderId? 'Edit transaksi / Edit Transaction' : 'Catat penjualan / Record Sale'}</h3>
@@ -700,6 +717,7 @@ function renderOrderForm(){
       </div>
       ${editingOrderId? `<button class="btn-ghost" style="width:100%;margin-top:8px" onclick="cancelEditOrder()">Batal edit / Cancel</button>` : ''}
     </div>
+    </div><div class="split-right">
     <div class="card">
       <div class="section-title"><h3>Semua transaksi / All Transactions</h3></div>
       <div class="row" style="flex-wrap:wrap">
@@ -726,6 +744,7 @@ function renderOrderForm(){
       ${filterSummaryHtml}
       ${recentOrders.length ? `<div class="tablewrap"><table><thead><tr><th>Tgl / Date</th><th>Item</th><th class="num">Diterima / Received</th><th class="num">Profit</th><th></th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="2"><b>Total (${recentOrders.length} transaksi / transactions)</b></td><td class="num"><b>${rp(totalReceived)}</b></td><td class="num" style="color:${totalProfit>=0?'var(--credit)':'var(--debt)'}"><b>${rp(totalProfit)}</b></td><td></td></tr></tfoot></table></div>` : `<div class="empty">Tidak ada transaksi yang cocok dengan filter. / No transactions match the filter.</div>`}
     </div>
+    </div></div>
   `;
 }
 function updateOrderPreview(){
@@ -1357,15 +1376,24 @@ function renderChart(){
   const limit = chartMode==='daily' ? 14 : (chartMode==='weekly' ? 12 : 12);
   keys = keys.slice(-limit);
 
-  const barW=12, gap=3, groupGap=16, topPad=10, plotH=150, labelH=34;
-  const groupW = CHANNELS.length*barW + (CHANNELS.length-1)*gap + groupGap;
+  const gap=3, groupGap=16, topPad=10, labelH=34;
+  const baseBarW=12;
+  const baseGroupW = CHANNELS.length*baseBarW + (CHANNELS.length-1)*gap + groupGap;
+  // lebar area grafik yang tersedia (kartu - padding); kalau halaman belum tampil, perkirakan dari lebar jendela
+  const availW = Math.max(260, (el.clientWidth || Math.round(window.innerWidth*0.94)) - 36);
+  const groupW = Math.max(baseGroupW, keys.length ? availW/keys.length : baseGroupW);
+  const wide = groupW > baseGroupW + 4;
+  const barW = wide ? Math.max(baseBarW, Math.min(36, Math.floor(groupW*0.7/CHANNELS.length))) : baseBarW;
+  const plotH = availW > 700 ? 200 : 150;
+  const labelFont = wide && availW > 700 ? 11 : 9;
+  const clusterW = CHANNELS.length*barW + (CHANNELS.length-1)*gap;
   const svgW = Math.max(keys.length*groupW, 260);
   const svgH = topPad+plotH+labelH;
   const maxVal = Math.max(1, ...keys.flatMap(k=>CHANNELS.map(c=>buckets[k][c])));
 
   let bars='';
   keys.forEach((k,i)=>{
-    const x0 = i*groupW + groupGap/2;
+    const x0 = i*groupW + (groupW - clusterW)/2;
     const label = chartMode==='monthly' ? monthLabel(k).slice(0,3)+" '"+k.slice(2,4) : fmtShort(k);
     CHANNELS.forEach((c,ci)=>{
       const val = buckets[k][c];
@@ -1374,8 +1402,8 @@ function renderChart(){
       const y = topPad+plotH-h;
       bars += `<rect x="${x}" y="${y}" width="${barW}" height="${h}" fill="${CHANNEL_COLORS[c]}" rx="2"><title>${c} ${label}: ${rp(val)}</title></rect>`;
     });
-    const groupCenter = x0 + (CHANNELS.length*barW+(CHANNELS.length-1)*gap)/2;
-    bars += `<text x="${groupCenter}" y="${topPad+plotH+16}" font-size="9" text-anchor="middle" font-family="IBM Plex Mono, monospace" style="fill:var(--sub)">${label}</text>`;
+    const groupCenter = x0 + clusterW/2;
+    bars += `<text x="${groupCenter}" y="${topPad+plotH+16}" font-size="${labelFont}" text-anchor="middle" font-family="IBM Plex Mono, monospace" style="fill:var(--sub)">${label}</text>`;
   });
 
   const availMonths = getAvailableMonths();
@@ -1585,6 +1613,11 @@ async function deletePayment(id){
 }
 
 // ---------- TABS ----------
+let __resizeTimer;
+window.addEventListener('resize', ()=>{
+  clearTimeout(__resizeTimer);
+  __resizeTimer = setTimeout(()=>{ const v=document.getElementById('view-chart'); if(v && v.classList.contains('active')) renderChart(); }, 200);
+});
 document.querySelectorAll('nav.tabs button').forEach(btn=>{
   btn.addEventListener('click', ()=>{
     document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.remove('active'));
