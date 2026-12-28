@@ -1065,7 +1065,116 @@ function ocrFindLines(text){
   return found.map(f=>({raw:f.raw, qty: f.qtyConfirm || f.qty}));
 }
 
+// ---------- STRUK NATURALIFE (Direct Sales) ----------
+// Struk toko sendiri (Invoice No. NLB-xxxxx) selalu masuk channel Direct.
+const RECEIPT_NO_RE = /\bN[L1I]B\s*[-–—]\s*([\dO]{3,8})\b/i;
+function isNaturalifeReceipt(text){
+  return RECEIPT_NO_RE.test(text) || (/naturalifebali\.com/i.test(text) && /invoice\s*no/i.test(text) && /cashier/i.test(text));
+}
+// Semua nominal rupiah di satu baris: "Rp 52.000", "52.000", "IDR 52,000.00"
+function ocrMoneyAll(line){
+  const re = /(?:(?:Rp|IDR|R\s?p)\s*\.?\s*(\d[\d.,]*\d|\d)|(?:^|[^\d.,])(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?)(?![\d.,]*\d))/gi;
+  const out = []; let m;
+  while((m = re.exec(line))){
+    const v = Number(String(m[1]||m[2]).replace(/[.,]\d{2}$/,'').replace(/[^\d]/g,''));
+    if(v) out.push(v);
+  }
+  return out;
+}
+// Rapikan nama produk hasil OCR: "2509" -> "250g", "Bor jomi" -> "Borjomi"
+function receiptCleanName(raw, items){
+  const vocab = new Set(); items.forEach(i=>ocrTokens(i.name).forEach(t=>vocab.add(t)));
+  const words = raw.replace(/\b(\d{1,3}0)[9q]\b/g,'$1g').split(/\s+/).filter(Boolean);
+  const out = [];
+  for(let i=0;i<words.length;i++){
+    const joined = (words[i]+(words[i+1]||'')).toLowerCase();
+    if(words[i+1] && !vocab.has(words[i].toLowerCase()) && vocab.has(joined)){ out.push(words[i]+words[i+1]); i++; }
+    else out.push(words[i]);
+  }
+  return out.join(' ');
+}
+function parseReceiptText(text, items){
+  const rows = text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const adjRe = /^\W*(sub\s*total|total|discount|diskon|promo|voucher|member|delivery|ongkir|ongkos|shipping|self\s*pick|pick\s*up|ambil\s*sendiri)/i;
+  const no = text.match(RECEIPT_NO_RE);
+  const dt = ocrFindDateTime(text);
+  const start = rows.findIndex(l=>/\bITEMS?\b.*\b(QTY|PRICE)\b/i.test(l));
+  const found = [];
+  let i = start>=0 ? start+1 : rows.length;
+  for(; i<rows.length && !adjRe.test(rows[i]); i++){
+    const m = rows[i].match(/^(.*?)\s+(?:Rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+)$/i);
+    if(!m){ if(found.length && /[A-Za-z]{2,}|\d+\s*(g|kg|ml)\b/i.test(rows[i])) found[found.length-1].name += ' '+rows[i]; continue; }
+    let name = m[1], qty = 1, unsure = true;
+    const q = name.match(/^(.*\S)\s+(\d{1,2})[.,:]?$/);
+    if(q && Number(q[2])>0){ name = q[1]; qty = Number(q[2]); unsure = false; }
+    else name = name.replace(/(\s+[|!iIl‘’'"«»:.;]+)+$/,'');
+    found.push({name, qty, unsure, price:Number(m[2].replace(/[^\d]/g,''))});
+  }
+  let adj = 0, total = 0, delivery = 0, deliveryDiscount = 0, service = '';
+  for(; i<rows.length; i++){
+    const l = rows[i];
+    if(!adjRe.test(l)) continue;
+    const v = ocrMoneyAll(l).pop() || 0;
+    if(/^\W*sub\s*total/i.test(l)) continue;
+    if(/^\W*total/i.test(l)){ total = v; break; }
+    const isDelivery = /delivery|ongkir|ongkos|shipping/i.test(l);
+    if(/discount|diskon|potongan|promo|voucher|[-−–]\s*Rp/i.test(l)){ adj -= v; if(isDelivery) deliveryDiscount += v; }
+    else { adj += v; if(isDelivery){ delivery += v; const sv = l.match(/\(([^)]+)\)/); if(sv) service = sv[1]; } }
+  }
+  const lines = found.map(f=>{
+    const raw = receiptCleanName(f.name, items);
+    const mt = ocrMatchItem(raw, items);
+    const it = items.find(x=>x.id===mt.itemId);
+    let qty = f.qty, unsure = f.unsure;
+    if(it && it.price){
+      // Harga satuan di struk harus mendekati harga jual; kalau tidak, jumlahnya mungkin salah baca.
+      const ok = n => { const r = f.price/n/it.price; return r>=0.55 && r<=1.4; };
+      if(ok(qty)) unsure = false;
+      else { unsure = true; if(ok(1)) qty = 1; }
+    }
+    return {raw, qty, itemId:mt.itemId, conf:mt.conf, flag:mt.flag || unsure};
+  });
+  const calc = found.reduce((s,f)=>s+f.price,0) + adj;
+  const problems = [];
+  if(total && found.length && calc!==total) problems.push(`Hitungan struk tidak cocok: item + ongkir − diskon = ${rp(calc)}, tapi TOTAL terbaca ${rp(total)}. Cek angkanya. / Receipt does not add up — please check the numbers.`);
+  if(!/payment\s*status\W*paid\b/i.test(text)) problems.push('Status PAID tidak terbaca di struk. / PAID status not found on the receipt.');
+  return {channel:'Direct', isReceipt:true, orderNo: no ? 'NLB-'+no[1].toUpperCase().replace(/O/g,'0') : '', date:dt.date, time:dt.time,
+    received:total, total, deliveryCharged:Math.max(0, delivery-deliveryDiscount), service,
+    pickup: !delivery && /self\s*pick\s*-?\s*up|ambil\s*sendiri|^\W*pick\s*-?\s*up/im.test(text), problems, lines};
+}
+
+// ---------- BUKTI KURIR (Grab / Gojek / JNE) ----------
+function detectCourier(text){
+  if(/\bgrab/i.test(text)) return 'Grab';
+  if(/go\s?-?\s?(jek|send)|\bgopay/i.test(text)) return 'Gojek';
+  if(/\bjne\b|\bjtr\b/i.test(text)) return 'JNE';
+  return '';
+}
+function parseCourierText(text){
+  const rows = text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const groups = [
+    /grand\s*total|total\s*(pembayaran|payment|bayar|dibayar|paid|biaya|ongkir|ongkos|fare|tarif|harga|amount)|you\s*paid|jumlah\s*(di)?bayar/i,
+    /^\W*total\b/i,
+    /ongkos\s*kirim|ongkir|biaya\s*(kirim|pengiriman|perjalanan)|delivery\s*fee|tarif|\bfare\b/i
+  ];
+  const skip = /sub\s*-?\s*total|diskon|discount|promo|voucher|hemat|saved|[-−–]\s*(Rp|IDR)/i;
+  for(const re of groups){
+    const vals = [];
+    rows.forEach((l,i)=>{
+      if(!re.test(l) || skip.test(l)) return;
+      for(const c of [l, rows[i+1]||'', rows[i+2]||'']){
+        if(c!==l && skip.test(c)) break;
+        const v = ocrMoneyAll(c); if(v.length){ vals.push(v[v.length-1]); break; }
+      }
+    });
+    if(vals.length) return {courier:detectCourier(text), cost:vals[vals.length-1], unsure:new Set(vals).size>1};
+  }
+  const all = [...new Set(rows.filter(l=>!skip.test(l)).flatMap(ocrMoneyAll))];
+  return {courier:detectCourier(text), cost: all.length===1 ? all[0] : 0, unsure:true};
+}
+
 function parseOrderText(text, items){
+  if(isNaturalifeReceipt(text)) return parseReceiptText(text, items);
   const channel = ocrDetectChannel(text);
   const orderNo = ocrFindOrderNo(text, channel);
   const dt = ocrFindDateTime(text);
@@ -1151,7 +1260,26 @@ async function processImportEntry(e){
     ocrProgressCb = null;
     e.text = data.text || '';
     const p = parseOrderText(e.text, state.items);
+    if(!p.channel && detectCourier(e.text)){
+      // Bukti kurir ikut terpilih: tempel ke satu-satunya struk Direct yang belum punya bukti kurir.
+      const open = importQueue.filter(q=>q.draft && q.draft.channel==='Direct' && q.draft.delivery==='courier' && !q.draft.courier);
+      if(open.length===1){
+        applyCourier(open[0].draft, e.text, e.thumb);
+        importQueue = importQueue.filter(q=>q.id!==e.id);
+        refreshImportQueue();
+        return;
+      }
+      throw new Error('Ini sepertinya bukti kurir. Upload lewat tombol "Bukti kurir" di dalam pesanan Direct-nya. / This looks like a courier receipt. Upload it inside its Direct order.');
+    }
     e.draft = {
+      isReceipt: !!p.isReceipt,
+      problems: p.problems || [],
+      invoiceTotal: p.total || '',
+      deliveryCharged: p.deliveryCharged || 0,
+      service: p.service || '',
+      delivery: p.pickup ? 'pickup' : 'courier',
+      deliveryCost: '',
+      courier: null,
       channel: p.channel || 'Shopee',
       channelGuessed: !p.channel,
       orderNo: p.orderNo,
@@ -1185,7 +1313,59 @@ function impSet(id, field, val){
     if(w) w.style.display = impIsDup(val, id) ? 'block' : 'none';
   }
 }
-function impSetChannel(id, val){ const e=impFind(id); if(!e||!e.draft) return; e.draft.channel = val; e.draft.channelGuessed = false; refreshImportQueue(); }
+function applyCourier(d, text, thumb){
+  const c = parseCourierText(text);
+  d.courier = {name:c.courier, thumb, text, unsure:c.unsure || !c.cost};
+  d.deliveryCost = c.cost || '';
+}
+async function impCourierFile(id, input){
+  const e = impFind(id), file = input.files && input.files[0];
+  if(!e || !e.draft || !file) return;
+  const d = e.draft;
+  d.courierBusy = true; d.courierError = ''; refreshImportQueue();
+  try{
+    const {canvas, thumb} = await imageToCanvas(file);
+    const worker = await getOcrWorker();
+    const {data} = await worker.recognize(canvas);
+    applyCourier(d, data.text || '', thumb);
+  }catch(err){ d.courierError = String(err && err.message || err); }
+  d.courierBusy = false;
+  refreshImportQueue();
+}
+// Direct: penghasilan = total struk − ongkir asli yang dibayar ke kurir. Marketplace: angka dari screenshot.
+function impDeliveryCost(d){ return d.delivery==='courier' ? Number(d.deliveryCost||0) : 0; }
+function impReceived(d){ return d.channel==='Direct' ? Number(d.invoiceTotal||0) - impDeliveryCost(d) : Number(d.received||0); }
+function impSetMoney(id, field, val){
+  const e = impFind(id); if(!e||!e.draft) return;
+  e.draft[field] = val;
+  const t = document.getElementById('imp-net-'+id);
+  if(t) t.textContent = rp(impReceived(e.draft));
+}
+function impSetDelivery(id, val){ const e=impFind(id); if(!e||!e.draft) return; e.draft.delivery = val; refreshImportQueue(); }
+function directFieldsHtml(e){
+  const d = e.draft, c = d.courier, needs = d.delivery==='courier';
+  return `<label>Total dibayar pelanggan / Total paid by customer</label>
+      <input type="number" class="num-input" value="${escHtml(d.invoiceTotal)}" oninput="impSetMoney('${e.id}','invoiceTotal',this.value)">
+      <label>Pengiriman / Delivery</label>
+      <select onchange="impSetDelivery('${e.id}',this.value)">
+        <option value="courier" ${needs?'selected':''}>Kurir / Courier (Grab, Gojek, JNE)</option>
+        <option value="pickup" ${needs?'':'selected'}>Ambil sendiri / Self pickup</option>
+      </select>
+      ${needs ? `<div style="border:1px ${c?'solid var(--line)':'dashed '+CHANNEL_COLORS.Direct};border-radius:10px;padding:10px;margin-top:10px">
+        <label style="margin-top:0">🛵 Bukti kurir (wajib) / Courier receipt (required)${d.service? ' — '+escHtml(d.service):''}</label>
+        ${c && c.thumb ? `<img src="${c.thumb}" alt="" style="width:54px;border-radius:6px;border:1px solid var(--line)">` : ''}
+        ${d.courierBusy ? '<div style="font-size:13px">⏳ Membaca bukti kurir… / Reading courier receipt…</div>'
+          : `<input type="file" accept="image/*" onchange="impCourierFile('${e.id}',this)">`}
+        ${d.courierError ? `<div style="font-size:12px;color:var(--debt)">${escHtml(d.courierError)}</div>` : ''}
+        ${c ? `<div style="margin-top:6px">${c.unsure ? '<span class="pill" style="background:var(--gold);color:#fff;border:none">⚠ cek ongkir / please check the cost</span>' : `<span class="pill">✓ ${escHtml(c.name || 'Kurir / Courier')}</span>`}</div>
+        <label>Ongkir asli dibayar ke kurir / Actual delivery cost</label>
+        <input type="number" class="num-input" value="${escHtml(d.deliveryCost)}" oninput="impSetMoney('${e.id}','deliveryCost',this.value)">
+        <details style="margin-top:6px"><summary style="font-size:12px;color:var(--sub);cursor:pointer">Teks bukti kurir / Courier OCR text</summary><pre style="white-space:pre-wrap;font-size:11px;color:var(--sub)">${escHtml(c.text)}</pre></details>` : ''}
+        ${d.deliveryCharged ? `<p class="export-note" style="margin-bottom:0">Ongkir yang dibayar pelanggan di struk / Delivery charged on the receipt: ${rp(d.deliveryCharged)}</p>` : ''}
+      </div>` : ''}
+      <div class="checkrow"><span>Penghasilan (total − ongkir asli) / Earnings (total − actual delivery): <b class="num" id="imp-net-${e.id}">${rp(impReceived(d))}</b></span></div>`;
+}
+function impSetChannel(id, val){ const e=impFind(id); if(!e||!e.draft) return; if(val==='Direct' && !e.draft.invoiceTotal) e.draft.invoiceTotal = e.draft.received; e.draft.channel = val; e.draft.channelGuessed = false; refreshImportQueue(); }
 function impSetLine(id, idx, field, val){
   const e = impFind(id); if(!e||!e.draft) return;
   const l = e.draft.lines[idx]; if(!l) return;
@@ -1203,14 +1383,21 @@ async function impSave(id){
   const orderNo = String(d.orderNo||'').trim();
   if(!d.dt){ alert('Isi waktu pemesanan. / Please fill in the order time.'); return; }
   if(orderNo && impIsDup(orderNo, id)){ alert('Nomor pesanan ini sudah tercatat. / This order number is already recorded.'); return; }
+  if(d.channel==='Direct' && d.delivery==='courier'){
+    if(d.courierBusy){ alert('Bukti kurir masih dibaca, tunggu sebentar. / Still reading the courier receipt.'); return; }
+    if(!d.courier){ alert('Upload dulu bukti kurir (Grab / Gojek / JNE). / Please upload the courier receipt first.'); return; }
+    if(!(Number(d.deliveryCost)>0)){ alert('Isi ongkir asli yang dibayar ke kurir. / Please fill in the actual delivery cost.'); return; }
+    if(Number(d.deliveryCost) > Number(d.invoiceTotal||0)){ alert('Ongkir lebih besar dari total struk. Cek angkanya. / Delivery cost is higher than the receipt total.'); return; }
+  }
+  const received = impReceived(d);
   const lines = d.lines.filter(l=>l.itemId && l.qty>0).map(l=>({itemId:l.itemId, qty:l.qty, supplier:l.supplier || defaultSupplierFor(l.itemId)}));
   if(!lines.length){ alert('Pilih minimal 1 item. / Please choose at least 1 item.'); return; }
   const skipped = d.lines.filter(l=>!l.itemId && l.raw).length;
   if(skipped && !confirm(skipped+' baris belum dipilih item-nya dan tidak akan disimpan. Lanjut? / '+skipped+' line(s) have no item chosen and will not be saved. Continue?')) return;
-  if(!Number(d.received) && !confirm('Penghasilan masih 0. Tetap simpan? / Earnings are still 0. Save anyway?')) return;
+  if(!received && !confirm('Penghasilan masih 0. Tetap simpan? / Earnings are still 0. Save anyway?')) return;
   const order = {
     id:uid(), date:d.dt.slice(0,10), orderTime:d.dt, orderNo, channel:d.channel, lines,
-    received:Number(d.received||0), source:'screenshot', needsCheck: d.lines.some(l=>l.flag && l.itemId), loggedAt:new Date().toISOString()
+    received, source:'screenshot', needsCheck: d.lines.some(l=>l.flag && l.itemId), loggedAt:new Date().toISOString()
   };
   e.saving = true;
   try{
@@ -1247,11 +1434,11 @@ function importQueueHtml(){
     const d = e.draft;
     const color = CHANNEL_COLORS[d.channel] || 'var(--line)';
     const amtLabel = d.channel==='Tokped' ? 'Perkiraan jumlah (Tokopedia) / Estimated amount' : (d.channel==='Shopee' ? 'Penghasilan akhir (Shopee) / Final earnings' : 'Penghasilan / Earnings');
-    const warns = [];
+    const warns = [...(d.problems||[])];
     if(d.channelGuessed) warns.push('Channel tidak terdeteksi, cek pilihan channel. / Channel not detected — please check.');
     if(!d.orderNo) warns.push('Nomor pesanan tidak terbaca. / Order number not read.');
     if(!d.dt) warns.push('Waktu pemesanan tidak terbaca. / Order time not read.');
-    if(!Number(d.received)) warns.push('Penghasilan tidak terbaca. / Earnings not read.');
+    if(d.channel==='Direct' ? !Number(d.invoiceTotal) : !Number(d.received)) warns.push('Penghasilan tidak terbaca. / Earnings not read.');
     const linesHtml = d.lines.map((l,i)=>{
       const badge = !l.itemId ? `<span class="pill" style="background:var(--debt);color:#fff;border:none">⚠ tidak cocok — pilih item / no match</span>`
         : (l.flag ? `<span class="pill" style="background:var(--gold);color:#fff;border:none">⚠ tebakan — mohon dicek / guess — please check</span>` : `<span class="pill">✓ cocok / matched</span>`);
@@ -1274,11 +1461,11 @@ function importQueueHtml(){
       ${warns.length? `<div style="background:var(--bg);border:1px solid var(--gold);border-radius:8px;padding:8px;font-size:12px;margin-bottom:8px">${warns.map(w=>'⚠ '+w).join('<br>')}</div>` : ''}
       <div id="imp-dup-${e.id}" style="display:${impIsDup(d.orderNo,e.id)?'block':'none'};background:var(--debt);color:#fff;border-radius:8px;padding:8px;font-size:12px;margin-bottom:8px">⚠ Nomor pesanan ini sudah tercatat — tidak bisa disimpan dua kali. / This order number is already recorded.</div>
       <label>Channel</label>
-      <select onchange="impSetChannel('${e.id}',this.value)">
+      ${d.isReceipt ? `<div><span class="pill" style="background:${CHANNEL_COLORS.Direct};color:#fff;border-color:${CHANNEL_COLORS.Direct}">Direct 🟣 — struk Naturalife / Naturalife receipt</span></div>` : `<select onchange="impSetChannel('${e.id}',this.value)">
         <option value="Shopee" ${d.channel==='Shopee'?'selected':''}>Shopee 🟠</option>
         <option value="Tokped" ${d.channel==='Tokped'?'selected':''}>Tokopedia 🟢</option>
         <option value="Direct" ${d.channel==='Direct'?'selected':''}>Direct 🟣</option>
-      </select>
+      </select>`}
       <label>Nomor pesanan / Order No.</label>
       <input value="${escHtml(d.orderNo)}" oninput="impSet('${e.id}','orderNo',this.value)">
       <label>Waktu pemesanan / Order time</label>
@@ -1286,8 +1473,8 @@ function importQueueHtml(){
       <label>Item &amp; jumlah / Items &amp; quantity</label>
       ${linesHtml}
       <button class="btn-ghost" style="margin-top:8px" onclick="impAddLine('${e.id}')">+ Tambah item / Add Item</button>
-      <label>${amtLabel}</label>
-      <input type="number" class="num-input" value="${d.received}" oninput="impSet('${e.id}','received',this.value)">
+      ${d.channel==='Direct' ? directFieldsHtml(e) : `<label>${amtLabel}</label>
+      <input type="number" class="num-input" value="${d.received}" oninput="impSet('${e.id}','received',this.value)">`}
       <details style="margin-top:8px"><summary style="font-size:12px;color:var(--sub);cursor:pointer">Lihat teks mentah hasil OCR / Show raw OCR text</summary><pre style="white-space:pre-wrap;font-size:11px;color:var(--sub)">${escHtml(e.text)}</pre></details>
       <div class="row" style="margin-top:10px">
         <button class="btn" onclick="impSave('${e.id}')">Simpan pesanan / Save Order</button>
@@ -1299,7 +1486,7 @@ function importQueueHtml(){
 function importCardHtml(){
   return `<div class="card">
     <h3>📷 Impor dari screenshot / Import from Screenshot</h3>
-    <p class="export-note" style="margin-top:0">Upload screenshot rincian pesanan Shopee <span style="color:${CHANNEL_COLORS.Shopee}"><b>(oranye)</b></span> atau Tokopedia <span style="color:${CHANNEL_COLORS.Tokped}"><b>(hijau)</b></span>. Aplikasi membaca nomor pesanan, waktu pemesanan, produk, jumlah, dan penghasilan. Cek hasilnya sebelum menyimpan. / Upload Shopee or Tokopedia order-detail screenshots. The app reads order number, order time, products, quantity and earnings. Review before saving.</p>
+    <p class="export-note" style="margin-top:0">Upload screenshot rincian pesanan Shopee <span style="color:${CHANNEL_COLORS.Shopee}"><b>(oranye)</b></span> atau Tokopedia <span style="color:${CHANNEL_COLORS.Tokped}"><b>(hijau)</b></span>, atau struk Naturalife <span style="color:${CHANNEL_COLORS.Direct}"><b>(Direct, ungu)</b></span> beserta bukti kurir Grab/Gojek/JNE. Aplikasi membaca nomor pesanan, waktu pemesanan, produk, jumlah, dan penghasilan. Cek hasilnya sebelum menyimpan. / Upload Shopee or Tokopedia order-detail screenshots, or a Naturalife receipt (Direct) with its Grab/Gojek/JNE courier receipt. The app reads order number, order time, products, quantity and earnings. Review before saving.</p>
     <input type="file" id="import-file" accept="image/*" multiple onchange="handleImportFiles(this.files)">
     <div id="import-queue">${importQueueHtml()}</div>
   </div>`;
